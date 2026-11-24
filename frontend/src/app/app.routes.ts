@@ -50,6 +50,10 @@ export const routes: Routes = [
         loadComponent: () => import('./features/incidents/incidents.component').then(m => m.IncidentsComponent)
       },
       {
+        path: 'notifications',
+        loadComponent: () => import('./features/notifications/notifications.component').then(m => m.NotificationsComponent)
+      },
+      {
         path: 'analytics',
         loadComponent: () => import('./features/analytics/analytics.component').then(m => m.AnalyticsComponent)
       },

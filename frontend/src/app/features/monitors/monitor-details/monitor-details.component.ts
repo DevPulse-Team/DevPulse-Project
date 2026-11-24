@@ -4,9 +4,13 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MonitorService } from '../../../core/services/monitor.service';
 import { CheckService } from '../../../core/services/check.service';
+import { AlertService } from '../../../core/services/alert.service';
+import { IncidentService } from '../../../core/services/incident.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { Monitor } from '../../../core/models/monitor.model';
 import { CheckResult, CheckStatus } from '../../../core/models/check.model';
+import { AlertRule } from '../../../core/models/alert.model';
+import { Incident } from '../../../core/models/incident.model';
 import { StatusBadgeComponent } from '../../../shared/components/status-badge/status-badge.component';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
 
@@ -299,26 +303,147 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
           }
 
           @case ('alert-rules') {
-            <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-              <div class="w-12 h-12 mx-auto mb-3 text-gray-400">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
-              </div>
-              <h3 class="text-base font-semibold text-gray-900 dark:text-white">Alert Rules</h3>
-              <p class="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
-                Configurable alerting thresholds and cooldown rules will be available in Phase 7.
-              </p>
+            <div class="space-y-4">
+              @if (rulesLoading()) {
+                <div class="p-8 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
+                  <div class="inline-block animate-spin w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full mb-2"></div>
+                  <div>Loading alert rules...</div>
+                </div>
+              } @else if (alertRules().length === 0) {
+                <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
+                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">No alert rules</h3>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">No alert rules configured for this monitor.</p>
+                </div>
+              } @else {
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  @for (rule of alertRules(); track rule.id) {
+                    <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex flex-col justify-between">
+                      <div>
+                        <div class="flex items-center justify-between mb-3">
+                          <span class="text-xs font-mono font-bold uppercase text-gray-500 dark:text-gray-400">
+                            {{ formatRuleType(rule.ruleType) }}
+                          </span>
+                          <span
+                            [class.bg-red-100]="rule.severity === 'CRITICAL'"
+                            [class.text-red-800]="rule.severity === 'CRITICAL'"
+                            [class.dark:bg-red-900/40]="rule.severity === 'CRITICAL'"
+                            [class.dark:text-red-400]="rule.severity === 'CRITICAL'"
+                            [class.bg-amber-100]="rule.severity === 'WARNING'"
+                            [class.text-amber-800]="rule.severity === 'WARNING'"
+                            [class.dark:bg-amber-900/40]="rule.severity === 'WARNING'"
+                            [class.dark:text-amber-400]="rule.severity === 'WARNING'"
+                            class="px-2 py-0.5 rounded text-[10px] font-bold"
+                          >
+                            {{ rule.severity }}
+                          </span>
+                        </div>
+
+                        <div class="space-y-2 text-xs text-gray-600 dark:text-gray-300">
+                          @if (rule.thresholdValue !== undefined && rule.thresholdValue !== null) {
+                            <div class="flex justify-between">
+                              <span class="text-gray-500">Threshold:</span>
+                              <span class="font-mono font-semibold">{{ rule.thresholdValue }} {{ rule.ruleType === 'HIGH_ERROR_RATE' ? '%' : 'ms' }}</span>
+                            </div>
+                          }
+                          @if (rule.windowMinutes) {
+                            <div class="flex justify-between">
+                              <span class="text-gray-500">Window:</span>
+                              <span class="font-mono">{{ rule.windowMinutes }} min</span>
+                            </div>
+                          }
+                          @if (rule.minSamples) {
+                            <div class="flex justify-between">
+                              <span class="text-gray-500">Min samples:</span>
+                              <span class="font-mono">{{ rule.minSamples }}</span>
+                            </div>
+                          }
+                          <div class="flex justify-between">
+                            <span class="text-gray-500">Cooldown:</span>
+                            <span class="font-mono">{{ rule.cooldownSeconds }} s</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="mt-4 pt-3 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between">
+                        <span class="text-xs text-gray-500">Status</span>
+                        <button
+                          type="button"
+                          (click)="toggleRuleEnabled(rule)"
+                          class="px-3 py-1 text-xs font-medium rounded-lg transition-colors"
+                          [class.bg-green-100]="rule.enabled"
+                          [class.text-green-800]="rule.enabled"
+                          [class.dark:bg-green-900/40]="rule.enabled"
+                          [class.dark:text-green-400]="rule.enabled"
+                          [class.bg-gray-100]="!rule.enabled"
+                          [class.text-gray-600]="!rule.enabled"
+                          [class.dark:bg-gray-700]="!rule.enabled"
+                          [class.dark:text-gray-400]="!rule.enabled"
+                        >
+                          {{ rule.enabled ? 'Enabled' : 'Disabled' }}
+                        </button>
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
             </div>
           }
 
           @case ('incidents') {
-            <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-              <div class="w-12 h-12 mx-auto mb-3 text-gray-400">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-              </div>
-              <h3 class="text-base font-semibold text-gray-900 dark:text-white">Incidents</h3>
-              <p class="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
-                Incident state machine, timeline events and automated root-cause recommendations will be available in Phase 7.
-              </p>
+            <div class="space-y-4">
+              @if (incidentsLoading()) {
+                <div class="p-8 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
+                  <div class="inline-block animate-spin w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full mb-2"></div>
+                  <div>Loading incidents...</div>
+                </div>
+              } @else if (monitorIncidents().length === 0) {
+                <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
+                  <div class="w-12 h-12 mx-auto mb-3 text-green-500">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                  </div>
+                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">Zero Incidents</h3>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
+                    No active or historical outages recorded for this monitor.
+                  </p>
+                </div>
+              } @else {
+                <div class="overflow-x-auto bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
+                  <table class="w-full text-sm text-left text-gray-500 dark:text-gray-400">
+                    <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700/50 dark:text-gray-300 border-b border-gray-200 dark:border-gray-700">
+                      <tr>
+                        <th scope="col" class="px-6 py-3">Incident</th>
+                        <th scope="col" class="px-6 py-3">Cause</th>
+                        <th scope="col" class="px-6 py-3">Status</th>
+                        <th scope="col" class="px-6 py-3">Started</th>
+                        <th scope="col" class="px-6 py-3">Duration</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                      @for (inc of monitorIncidents(); track inc.id) {
+                        <tr class="hover:bg-gray-50 dark:hover:bg-gray-750">
+                          <td class="px-6 py-3.5 font-medium text-gray-900 dark:text-white">
+                            <a routerLink="/incidents" class="hover:underline text-primary-600 dark:text-primary-400">
+                              {{ inc.title }}
+                            </a>
+                          </td>
+                          <td class="px-6 py-3.5 font-mono text-xs">{{ inc.cause }}</td>
+                          <td class="px-6 py-3.5">
+                            @if (inc.status === 'OPEN') {
+                              <span class="px-2 py-0.5 text-xs font-semibold rounded border border-red-500 text-red-600 dark:text-red-400">OPEN</span>
+                            } @else if (inc.status === 'ACKNOWLEDGED') {
+                              <span class="px-2 py-0.5 text-xs font-semibold rounded bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-400">ACKNOWLEDGED</span>
+                            } @else {
+                              <span class="px-2 py-0.5 text-xs font-semibold rounded bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-400">RESOLVED</span>
+                            }
+                          </td>
+                          <td class="px-6 py-3.5 text-xs">{{ inc.startedAt | date:'medium' }}</td>
+                          <td class="px-6 py-3.5 text-xs font-mono">{{ formatDuration(inc.durationSeconds) }}</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              }
             </div>
           }
         }
@@ -359,6 +484,8 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
 export class MonitorDetailsComponent implements OnInit {
   private monitorService = inject(MonitorService);
   private checkService = inject(CheckService);
+  private alertService = inject(AlertService);
+  private incidentService = inject(IncidentService);
   private toastService = inject(ToastService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -374,6 +501,14 @@ export class MonitorDetailsComponent implements OnInit {
   readonly historyPage = signal<number>(0);
   readonly totalHistoryPages = signal<number>(0);
   historyStatusFilter: '' | CheckStatus = '';
+
+  // Alert Rules tab state
+  readonly alertRules = signal<AlertRule[]>([]);
+  readonly rulesLoading = signal<boolean>(false);
+
+  // Incidents tab state
+  readonly monitorIncidents = signal<Incident[]>([]);
+  readonly incidentsLoading = signal<boolean>(false);
 
   private monitorId!: string;
 
@@ -405,7 +540,77 @@ export class MonitorDetailsComponent implements OnInit {
     this.activeTab.set(tab);
     if (tab === 'history') {
       this.loadChecks();
+    } else if (tab === 'alert-rules') {
+      this.loadAlertRules();
+    } else if (tab === 'incidents') {
+      this.loadMonitorIncidents();
     }
+  }
+
+  loadAlertRules(): void {
+    this.rulesLoading.set(true);
+    this.alertService.getAlertRules(this.monitorId).subscribe({
+      next: rules => {
+        this.alertRules.set(rules);
+        this.rulesLoading.set(false);
+      },
+      error: () => {
+        this.rulesLoading.set(false);
+      }
+    });
+  }
+
+  toggleRuleEnabled(rule: AlertRule): void {
+    const updatedEnabled = !rule.enabled;
+    this.alertService.updateAlertRule(this.monitorId, rule.id, {
+      thresholdValue: rule.thresholdValue,
+      windowMinutes: rule.windowMinutes,
+      minSamples: rule.minSamples,
+      severity: rule.severity,
+      cooldownSeconds: rule.cooldownSeconds,
+      enabled: updatedEnabled
+    }).subscribe({
+      next: updated => {
+        rule.enabled = updated.enabled;
+        this.toastService.success(`Rule "${this.formatRuleType(rule.ruleType)}" ${rule.enabled ? 'enabled' : 'disabled'}`);
+      },
+      error: () => this.toastService.error('Failed to update rule')
+    });
+  }
+
+  loadMonitorIncidents(): void {
+    this.incidentsLoading.set(true);
+    this.incidentService.listIncidents({
+      monitorId: this.monitorId,
+      size: 50
+    }).subscribe({
+      next: res => {
+        this.monitorIncidents.set(res.content);
+        this.incidentsLoading.set(false);
+      },
+      error: () => {
+        this.incidentsLoading.set(false);
+      }
+    });
+  }
+
+  formatRuleType(ruleType: string): string {
+    switch (ruleType) {
+      case 'CONSECUTIVE_FAILURES': return 'Consecutive Failures';
+      case 'HIGH_LATENCY_P95': return 'High Latency (P95)';
+      case 'HIGH_ERROR_RATE': return 'High Error Rate';
+      default: return ruleType;
+    }
+  }
+
+  formatDuration(seconds?: number): string {
+    if (!seconds && seconds !== 0) return 'Ongoing';
+    if (seconds < 60) return `${seconds}s`;
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    if (mins < 60) return `${mins}m ${secs}s`;
+    const hours = Math.floor(mins / 60);
+    return `${hours}h ${mins % 60}m`;
   }
 
   loadChecks(): void {

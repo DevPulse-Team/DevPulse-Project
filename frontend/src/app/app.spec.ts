@@ -9,6 +9,9 @@ import { AuthService } from './core/services/auth.service';
 import { MonitorService } from './core/services/monitor.service';
 import { CheckService } from './core/services/check.service';
 import { AnalyticsService } from './core/services/analytics.service';
+import { AlertService } from './core/services/alert.service';
+import { IncidentService } from './core/services/incident.service';
+import { NotificationService } from './core/services/notification.service';
 import { StatusBadgeComponent } from './shared/components/status-badge/status-badge.component';
 
 describe('DevPulse Frontend Tests', () => {
@@ -396,6 +399,152 @@ describe('DevPulse Frontend Tests', () => {
       latReq.flush([
         { bucketStart: new Date().toISOString(), avgMs: 112.5, p50Ms: 100, p95Ms: 180, p99Ms: 220, maxMs: 310 }
       ]);
+    });
+  });
+
+  describe('Phase 7 - Alerts, Incidents & Notifications', () => {
+    let alertService: AlertService;
+    let incidentService: IncidentService;
+    let notificationService: NotificationService;
+    let httpTesting: HttpTestingController;
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          AlertService,
+          IncidentService,
+          NotificationService
+        ]
+      }).compileComponents();
+
+      alertService = TestBed.inject(AlertService);
+      incidentService = TestBed.inject(IncidentService);
+      notificationService = TestBed.inject(NotificationService);
+      httpTesting = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => {
+      httpTesting.verify();
+    });
+
+    it('should list alerts with filter parameters', () => {
+      alertService.listAlerts({ status: ['OPEN', 'ACKNOWLEDGED'], severity: 'CRITICAL' }).subscribe(res => {
+        expect(res.content.length).toBe(1);
+        expect(res.content[0].title).toBe('Breach on API');
+        expect(res.content[0].severity).toBe('CRITICAL');
+      });
+
+      const req = httpTesting.expectOne(r =>
+        r.url === '/api/v1/alerts' &&
+        Boolean(r.params.getAll('status')?.includes('OPEN')) &&
+        r.params.get('severity') === 'CRITICAL'
+      );
+      expect(req.request.method).toBe('GET');
+      req.flush({
+        content: [
+          {
+            id: 'alt-1',
+            monitorId: 'm-1',
+            monitorName: 'API',
+            ruleType: 'CONSECUTIVE_FAILURES',
+            severity: 'CRITICAL',
+            status: 'OPEN',
+            title: 'Breach on API',
+            occurrences: 3,
+            firstTriggeredAt: new Date().toISOString(),
+            lastTriggeredAt: new Date().toISOString()
+          }
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1
+      });
+    });
+
+    it('should acknowledge and resolve alerts', () => {
+      alertService.acknowledgeAlert('alt-1').subscribe(res => {
+        expect(res.status).toBe('ACKNOWLEDGED');
+      });
+
+      const ackReq = httpTesting.expectOne('/api/v1/alerts/alt-1/acknowledge');
+      expect(ackReq.request.method).toBe('POST');
+      ackReq.flush({ id: 'alt-1', status: 'ACKNOWLEDGED' });
+
+      alertService.resolveAlert('alt-1').subscribe(res => {
+        expect(res.status).toBe('RESOLVED');
+      });
+
+      const resReq = httpTesting.expectOne('/api/v1/alerts/alt-1/resolve');
+      expect(resReq.request.method).toBe('POST');
+      resReq.flush({ id: 'alt-1', status: 'RESOLVED' });
+    });
+
+    it('should query incident details with timeline and recommendations', () => {
+      incidentService.getIncident('inc-1').subscribe(detail => {
+        expect(detail.id).toBe('inc-1');
+        expect(detail.cause).toBe('HTTP_500');
+        expect(detail.timeline.length).toBe(1);
+        expect(detail.recommendations.length).toBe(1);
+      });
+
+      const req = httpTesting.expectOne('/api/v1/incidents/inc-1');
+      expect(req.request.method).toBe('GET');
+      req.flush({
+        id: 'inc-1',
+        monitorId: 'm-1',
+        monitorName: 'API',
+        title: 'Service Outage',
+        severity: 'CRITICAL',
+        status: 'OPEN',
+        cause: 'HTTP_500',
+        startedAt: new Date().toISOString(),
+        alerts: [],
+        recommendations: [
+          {
+            id: 'rec-1',
+            code: 'REC_HTTP_500',
+            cause: 'HTTP_500',
+            category: 'SERVER_ERROR',
+            title: 'Check server logs',
+            body: 'Investigate 500 status',
+            enabled: true
+          }
+        ],
+        timeline: [
+          { id: 1, eventType: 'CREATED', message: 'Incident created', createdAt: new Date().toISOString() }
+        ]
+      });
+    });
+
+    it('should track unread notification count and mark notifications read', () => {
+      expect(notificationService.unreadCount()).toBe(0);
+
+      notificationService.getUnreadCount().subscribe(res => {
+        expect(res.count).toBe(3);
+      });
+
+      const countReq = httpTesting.expectOne('/api/v1/notifications/unread-count');
+      expect(countReq.request.method).toBe('GET');
+      countReq.flush({ count: 3 });
+
+      expect(notificationService.unreadCount()).toBe(3);
+
+      notificationService.markAsRead('notif-1').subscribe();
+      const readReq = httpTesting.expectOne('/api/v1/notifications/notif-1/read');
+      expect(readReq.request.method).toBe('POST');
+      readReq.flush(null);
+
+      expect(notificationService.unreadCount()).toBe(2);
+
+      notificationService.markAllAsRead().subscribe();
+      const readAllReq = httpTesting.expectOne('/api/v1/notifications/read-all');
+      expect(readAllReq.request.method).toBe('POST');
+      readAllReq.flush({ updated: 2 });
+
+      expect(notificationService.unreadCount()).toBe(0);
     });
   });
 });

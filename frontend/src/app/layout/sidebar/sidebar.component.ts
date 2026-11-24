@@ -45,6 +45,9 @@ interface NavItem {
                     @case ('incidents') {
                       <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
                     }
+                    @case ('notifications') {
+                      <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M10 2a6 6 0 00-6 6v3.586l-.707.707A1 1 0 004 14h12a1 1 0 00.707-1.707L16 11.586V8a6 6 0 00-6-6zM10 18a3 3 0 01-3-3h6a3 3 0 01-3 3z"/></svg>
+                    }
                     @case ('analytics') {
                       <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M2 11a1 1 0 011-1h2a1 1 0 011 1v5a1 1 0 01-1 1H3a1 1 0 01-1-1v-5zM8 7a1 1 0 011-1h2a1 1 0 011 1v9a1 1 0 01-1 1H9a1 1 0 01-1-1V7zM14 4a1 1 0 011-1h2a1 1 0 011 1v12a1 1 0 01-1 1h-2a1 1 0 01-1-1V4z"/></svg>
                     }
@@ -83,6 +86,7 @@ export class SidebarComponent {
     { label: 'Monitors', route: '/monitors', icon: 'monitors' },
     { label: 'Alerts', route: '/alerts', icon: 'alerts' },
     { label: 'Incidents', route: '/incidents', icon: 'incidents' },
+    { label: 'Notifications', route: '/notifications', icon: 'notifications' },
     { label: 'Analytics', route: '/analytics', icon: 'analytics' },
     { label: 'Team', route: '/settings/users', icon: 'users', adminOnly: true },
     { label: 'Settings', route: '/settings', icon: 'settings' }

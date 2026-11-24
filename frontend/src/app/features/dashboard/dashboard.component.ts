@@ -4,8 +4,12 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AnalyticsService } from '../../core/services/analytics.service';
 import { MonitorService } from '../../core/services/monitor.service';
+import { AlertService } from '../../core/services/alert.service';
+import { IncidentService } from '../../core/services/incident.service';
 import { AnalyticsSummary, AvailabilityPoint, LatencyPoint } from '../../core/models/analytics.model';
 import { MonitorSummary } from '../../core/models/monitor.model';
+import { Alert } from '../../core/models/alert.model';
+import { Incident } from '../../core/models/incident.model';
 import { StatusBadgeComponent } from '../../shared/components/status-badge/status-badge.component';
 import { ChartComponent } from '../../shared/components/chart/chart.component';
 import type { EChartsOption } from 'echarts';
@@ -165,6 +169,78 @@ import type { EChartsOption } from 'echarts';
             </div>
           </div>
 
+          <!-- Row: Recent Alerts & Recent Incidents -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Recent Alerts -->
+            <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden p-5 flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <h3 class="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-red-500"></span>
+                    Recent Alerts
+                  </h3>
+                  <a routerLink="/alerts" class="text-xs text-primary-600 hover:underline dark:text-primary-400 font-semibold">View all &rarr;</a>
+                </div>
+                @if (recentAlerts().length === 0) {
+                  <div class="py-6 text-center text-xs text-gray-400">No active or recent alerts</div>
+                } @else {
+                  <div class="space-y-2">
+                    @for (a of recentAlerts(); track a.id) {
+                      <div class="p-2.5 rounded-lg bg-gray-50 dark:bg-gray-700/40 text-xs flex items-center justify-between">
+                        <div class="truncate mr-2">
+                          <span class="font-semibold text-gray-800 dark:text-gray-200">{{ a.monitorName }}:</span>
+                          <span class="text-gray-500 ml-1">{{ a.title }}</span>
+                        </div>
+                        <span
+                          [class.bg-red-100]="a.severity === 'CRITICAL'" [class.text-red-800]="a.severity === 'CRITICAL'"
+                          [class.bg-amber-100]="a.severity === 'WARNING'" [class.text-amber-800]="a.severity === 'WARNING'"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-bold"
+                        >
+                          {{ a.severity }}
+                        </span>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            </div>
+
+            <!-- Recent Incidents -->
+            <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden p-5 flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <h3 class="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                    Recent Incidents
+                  </h3>
+                  <a routerLink="/incidents" class="text-xs text-primary-600 hover:underline dark:text-primary-400 font-semibold">View all &rarr;</a>
+                </div>
+                @if (recentIncidents().length === 0) {
+                  <div class="py-6 text-center text-xs text-gray-400">All systems operating normally</div>
+                } @else {
+                  <div class="space-y-2">
+                    @for (inc of recentIncidents(); track inc.id) {
+                      <div class="p-2.5 rounded-lg bg-gray-50 dark:bg-gray-700/40 text-xs flex items-center justify-between">
+                        <div class="truncate mr-2">
+                          <span class="font-semibold text-gray-800 dark:text-gray-200">{{ inc.monitorName }}:</span>
+                          <span class="text-gray-500 ml-1">{{ inc.title }}</span>
+                        </div>
+                        <span
+                          [class.text-red-600]="inc.status === 'OPEN'"
+                          [class.text-blue-600]="inc.status === 'ACKNOWLEDGED'"
+                          [class.text-green-600]="inc.status === 'RESOLVED'"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-bold"
+                        >
+                          {{ inc.status }}
+                        </span>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            </div>
+          </div>
+
           <!-- Monitors Status Breakdown -->
           <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
             <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
@@ -222,10 +298,14 @@ import type { EChartsOption } from 'echarts';
 export class DashboardComponent implements OnInit {
   private analyticsService = inject(AnalyticsService);
   private monitorService = inject(MonitorService);
+  private alertService = inject(AlertService);
+  private incidentService = inject(IncidentService);
 
   readonly loading = signal<boolean>(true);
   readonly summary = signal<AnalyticsSummary | null>(null);
   readonly monitors = signal<MonitorSummary[]>([]);
+  readonly recentAlerts = signal<Alert[]>([]);
+  readonly recentIncidents = signal<Incident[]>([]);
   readonly availabilityChartOption = signal<EChartsOption | null>(null);
   readonly latencyChartOption = signal<EChartsOption | null>(null);
 
@@ -249,6 +329,7 @@ export class DashboardComponent implements OnInit {
         if (summaryData.totalMonitors > 0) {
           this.loadCharts();
           this.loadMonitorsList();
+          this.loadRecentAlertsAndIncidents();
         } else {
           this.loading.set(false);
         }
@@ -268,6 +349,18 @@ export class DashboardComponent implements OnInit {
       error: () => {
         this.loading.set(false);
       }
+    });
+  }
+
+  private loadRecentAlertsAndIncidents(): void {
+    this.alertService.listAlerts({ size: 5 }).subscribe({
+      next: res => this.recentAlerts.set(res.content),
+      error: () => this.recentAlerts.set([])
+    });
+
+    this.incidentService.listIncidents({ size: 5 }).subscribe({
+      next: res => this.recentIncidents.set(res.content),
+      error: () => this.recentIncidents.set([])
     });
   }
 

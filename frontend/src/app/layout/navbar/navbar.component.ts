@@ -1,8 +1,9 @@
-import { Component, EventEmitter, Output, inject } from '@angular/core';
+import { Component, EventEmitter, OnInit, Output, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { ThemeService } from '../../core/services/theme.service';
 import { AuthService } from '../../core/services/auth.service';
+import { NotificationService } from '../../core/services/notification.service';
 
 @Component({
   selector: 'app-navbar',
@@ -33,7 +34,23 @@ import { AuthService } from '../../core/services/auth.service';
             </a>
           </div>
 
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2 sm:gap-3">
+            <!-- Notification Bell -->
+            <a
+              routerLink="/notifications"
+              class="relative text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none focus:ring-4 focus:ring-gray-200 dark:focus:ring-gray-700 rounded-lg text-sm p-2.5 transition-colors"
+              aria-label="Notifications"
+            >
+              <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M10 2a6 6 0 00-6 6v3.586l-.707.707A1 1 0 004 14h12a1 1 0 00.707-1.707L16 11.586V8a6 6 0 00-6-6zM10 18a3 3 0 01-3-3h6a3 3 0 01-3 3z"/>
+              </svg>
+              @if (notificationService.unreadCount() > 0) {
+                <span class="absolute top-1.5 right-1.5 inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold leading-none text-white bg-red-600 rounded-full">
+                  {{ notificationService.unreadCount() }}
+                </span>
+              }
+            </a>
+
             <!-- Theme toggle button -->
             <button
               (click)="themeService.toggleTheme()"
@@ -77,10 +94,17 @@ import { AuthService } from '../../core/services/auth.service';
     </nav>
   `
 })
-export class NavbarComponent {
+export class NavbarComponent implements OnInit {
   @Output() toggleSidebar = new EventEmitter<void>();
   readonly themeService = inject(ThemeService);
   readonly authService = inject(AuthService);
+  readonly notificationService = inject(NotificationService);
+
+  ngOnInit(): void {
+    if (this.authService.isAuthenticated()) {
+      this.notificationService.refreshUnreadCount();
+    }
+  }
 
   onLogout(): void {
     this.authService.logout().subscribe();

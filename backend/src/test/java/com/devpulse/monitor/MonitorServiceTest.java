@@ -49,6 +49,9 @@ class MonitorServiceTest {
     @Mock
     private UrlValidator urlValidator;
 
+    @Mock
+    private com.devpulse.alert.repository.AlertRuleRepository alertRuleRepository;
+
     private MonitorService monitorService;
 
     private User owner;
@@ -64,6 +67,7 @@ class MonitorServiceTest {
                 userSettingsRepository,
                 settingsService,
                 urlValidator,
+                alertRuleRepository,
                 50
         );
 

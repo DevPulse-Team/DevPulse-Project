@@ -1,5 +1,9 @@
 package com.devpulse.monitor.service;
 
+import com.devpulse.alert.model.AlertRule;
+import com.devpulse.alert.model.AlertRuleType;
+import com.devpulse.alert.model.Severity;
+import com.devpulse.alert.repository.AlertRuleRepository;
 import com.devpulse.auth.model.User;
 import com.devpulse.auth.model.UserRole;
 import com.devpulse.auth.repository.UserRepository;
@@ -27,7 +31,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -38,6 +44,7 @@ public class MonitorService {
     private final UserSettingsRepository userSettingsRepository;
     private final SettingsService settingsService;
     private final UrlValidator urlValidator;
+    private final AlertRuleRepository alertRuleRepository;
     private final int maxMonitorsPerUser;
 
     public MonitorService(
@@ -46,6 +53,7 @@ public class MonitorService {
             UserSettingsRepository userSettingsRepository,
             SettingsService settingsService,
             UrlValidator urlValidator,
+            AlertRuleRepository alertRuleRepository,
             @Value("${devpulse.limits.max-monitors-per-user:50}") int maxMonitorsPerUser
     ) {
         this.monitorRepository = monitorRepository;
@@ -53,6 +61,7 @@ public class MonitorService {
         this.userSettingsRepository = userSettingsRepository;
         this.settingsService = settingsService;
         this.urlValidator = urlValidator;
+        this.alertRuleRepository = alertRuleRepository;
         this.maxMonitorsPerUser = maxMonitorsPerUser;
     }
 
@@ -124,7 +133,43 @@ public class MonitorService {
         monitor.setNextCheckAt(Instant.now()); // Due immediately for initial check
 
         Monitor saved = monitorRepository.save(monitor);
+        provisionDefaultAlertRules(saved);
         return MonitorResponse.from(saved);
+    }
+
+    private void provisionDefaultAlertRules(Monitor monitor) {
+        AlertRule consecutiveFailures = new AlertRule(
+                monitor,
+                AlertRuleType.CONSECUTIVE_FAILURES,
+                null,
+                null,
+                null,
+                Severity.CRITICAL,
+                900
+        );
+
+        BigDecimal latencyThreshold = BigDecimal.valueOf(monitor.getLatencyThresholdMs());
+        AlertRule highLatency = new AlertRule(
+                monitor,
+                AlertRuleType.HIGH_LATENCY_P95,
+                latencyThreshold,
+                15,
+                5,
+                Severity.WARNING,
+                900
+        );
+
+        AlertRule highErrorRate = new AlertRule(
+                monitor,
+                AlertRuleType.HIGH_ERROR_RATE,
+                BigDecimal.valueOf(50.00),
+                15,
+                5,
+                Severity.CRITICAL,
+                900
+        );
+
+        alertRuleRepository.saveAll(List.of(consecutiveFailures, highLatency, highErrorRate));
     }
 
     @Transactional(readOnly = true)

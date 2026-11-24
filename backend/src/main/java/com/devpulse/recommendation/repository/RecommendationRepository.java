@@ -19,6 +19,8 @@ public interface RecommendationRepository extends JpaRepository<Recommendation, 
 
     Optional<Recommendation> findFirstByCauseAndEnabledTrue(RecommendationCause cause);
 
+    List<Recommendation> findByCauseAndEnabledTrue(RecommendationCause cause);
+
     @Query("SELECT r FROM Recommendation r WHERE " +
            "(:category IS NULL OR r.category = :category) AND " +
            "(:cause IS NULL OR r.cause = :cause)")
