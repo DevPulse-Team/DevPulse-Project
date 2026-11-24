@@ -1,11 +1,12 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, Router } from '@angular/router';
+import { provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { App } from './app';
 import { ThemeService } from './core/services/theme.service';
 import { ToastService } from './core/services/toast.service';
 import { AuthService } from './core/services/auth.service';
+import { MonitorService } from './core/services/monitor.service';
 import { StatusBadgeComponent } from './shared/components/status-badge/status-badge.component';
 
 describe('DevPulse Frontend Tests', () => {
@@ -145,6 +146,116 @@ describe('DevPulse Frontend Tests', () => {
       expect(authService.isAuthenticated()).toBe(false);
       expect(authService.getAccessToken()).toBeNull();
       expect(authService.currentUser()).toBeNull();
+    });
+  });
+
+  describe('Phase 3 - Monitor Management', () => {
+    let monitorService: MonitorService;
+    let httpTesting: HttpTestingController;
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          MonitorService
+        ]
+      }).compileComponents();
+
+      monitorService = TestBed.inject(MonitorService);
+      httpTesting = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => {
+      httpTesting.verify();
+    });
+
+    it('should query monitors with search and status params', () => {
+      monitorService.getMonitors({ status: 'UP', search: 'API' }).subscribe(res => {
+        expect(res.content.length).toBe(1);
+        expect(res.content[0].name).toBe('Test API');
+        expect(res.content[0].status).toBe('UP');
+      });
+
+      const req = httpTesting.expectOne(r => r.url === '/api/v1/monitors' && r.params.get('status') === 'UP' && r.params.get('search') === 'API');
+      expect(req.request.method).toBe('GET');
+      req.flush({
+        content: [
+          {
+            id: 'm-1',
+            ownerId: 'u-1',
+            name: 'Test API',
+            url: 'https://api.example.com',
+            status: 'UP',
+            enabled: true,
+            intervalSeconds: 60,
+            lastCheckedAt: null,
+            lastLatencyMs: 120,
+            lastHttpStatus: 200,
+            uptime24hPct: 99.9
+          }
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1
+      });
+    });
+
+    it('should create monitor with safe parameters', () => {
+      monitorService.createMonitor({
+        name: 'New Auth Service',
+        url: 'https://auth.example.com/health',
+        httpMethod: 'GET',
+        expectedStatusCodes: '200-299',
+        intervalSeconds: 60,
+        timeoutMs: 5000,
+        failureThreshold: 3,
+        latencyThresholdMs: 1000
+      }).subscribe(res => {
+        expect(res.id).toBe('m-2');
+        expect(res.name).toBe('New Auth Service');
+      });
+
+      const req = httpTesting.expectOne('/api/v1/monitors');
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body.url).toBe('https://auth.example.com/health');
+      req.flush({
+        id: 'm-2',
+        ownerId: 'u-1',
+        name: 'New Auth Service',
+        url: 'https://auth.example.com/health',
+        httpMethod: 'GET',
+        expectedStatusCodes: '200-299',
+        followRedirects: true,
+        intervalSeconds: 60,
+        timeoutMs: 5000,
+        failureThreshold: 3,
+        latencyThresholdMs: 1000,
+        enabled: true,
+        status: 'UNKNOWN',
+        consecutiveFailures: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+    });
+
+    it('should pause and resume monitor', () => {
+      monitorService.pauseMonitor('m-1').subscribe(res => {
+        expect(res.enabled).toBe(false);
+      });
+
+      const pauseReq = httpTesting.expectOne('/api/v1/monitors/m-1/pause');
+      expect(pauseReq.request.method).toBe('POST');
+      pauseReq.flush({ id: 'm-1', enabled: false, name: 'Test API' });
+
+      monitorService.resumeMonitor('m-1').subscribe(res => {
+        expect(res.enabled).toBe(true);
+      });
+
+      const resumeReq = httpTesting.expectOne('/api/v1/monitors/m-1/resume');
+      expect(resumeReq.request.method).toBe('POST');
+      resumeReq.flush({ id: 'm-1', enabled: true, name: 'Test API' });
     });
   });
 });
