@@ -8,6 +8,7 @@ import { ToastService } from './core/services/toast.service';
 import { AuthService } from './core/services/auth.service';
 import { MonitorService } from './core/services/monitor.service';
 import { CheckService } from './core/services/check.service';
+import { AnalyticsService } from './core/services/analytics.service';
 import { StatusBadgeComponent } from './shared/components/status-badge/status-badge.component';
 
 describe('DevPulse Frontend Tests', () => {
@@ -313,6 +314,88 @@ describe('DevPulse Frontend Tests', () => {
         totalElements: 1,
         totalPages: 1
       });
+    });
+  });
+
+  describe('Phase 6 - Analytics & Dashboard', () => {
+    let analyticsService: AnalyticsService;
+    let httpTesting: HttpTestingController;
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          AnalyticsService
+        ]
+      }).compileComponents();
+
+      analyticsService = TestBed.inject(AnalyticsService);
+      httpTesting = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => {
+      httpTesting.verify();
+    });
+
+    it('should query analytics summary with range parameter', () => {
+      analyticsService.getSummary('24h').subscribe(summary => {
+        expect(summary.totalMonitors).toBe(4);
+        expect(summary.up).toBe(3);
+        expect(summary.down).toBe(1);
+        expect(summary.globalUptimePct).toBe(98.5);
+      });
+
+      const req = httpTesting.expectOne(r =>
+        r.url === '/api/v1/analytics/summary' &&
+        r.params.get('range') === '24h'
+      );
+      expect(req.request.method).toBe('GET');
+      req.flush({
+        totalMonitors: 4,
+        up: 3,
+        down: 1,
+        degraded: 0,
+        unknown: 0,
+        globalUptimePct: 98.5,
+        activeIncidents: 0,
+        checksCount: 1440,
+        avgLatencyMs: 145.2,
+        p50LatencyMs: 120.0,
+        p95LatencyMs: 250.0,
+        p99LatencyMs: 400.0,
+        errorRatePct: 1.5
+      });
+    });
+
+    it('should query availability and latency time series', () => {
+      analyticsService.getAvailability('24h').subscribe(points => {
+        expect(points.length).toBe(1);
+        expect(points[0].availabilityPct).toBe(100);
+      });
+
+      const availReq = httpTesting.expectOne(r =>
+        r.url === '/api/v1/analytics/availability' &&
+        r.params.get('range') === '24h'
+      );
+      expect(availReq.request.method).toBe('GET');
+      availReq.flush([
+        { bucketStart: new Date().toISOString(), availabilityPct: 100, totalChecks: 60 }
+      ]);
+
+      analyticsService.getLatency('24h').subscribe(points => {
+        expect(points.length).toBe(1);
+        expect(points[0].avgMs).toBe(112.5);
+      });
+
+      const latReq = httpTesting.expectOne(r =>
+        r.url === '/api/v1/analytics/latency' &&
+        r.params.get('range') === '24h'
+      );
+      expect(latReq.request.method).toBe('GET');
+      latReq.flush([
+        { bucketStart: new Date().toISOString(), avgMs: 112.5, p50Ms: 100, p95Ms: 180, p99Ms: 220, maxMs: 310 }
+      ]);
     });
   });
 });

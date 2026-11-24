@@ -1,16 +1,5 @@
 import { Routes } from '@angular/router';
 import { MainLayoutComponent } from './layout/main-layout/main-layout.component';
-import { DashboardComponent } from './features/dashboard/dashboard.component';
-import { MonitorListComponent } from './features/monitors/monitor-list/monitor-list.component';
-import { MonitorFormComponent } from './features/monitors/monitor-form/monitor-form.component';
-import { MonitorDetailsComponent } from './features/monitors/monitor-details/monitor-details.component';
-import { AlertsComponent } from './features/alerts/alerts.component';
-import { IncidentsComponent } from './features/incidents/incidents.component';
-import { AnalyticsComponent } from './features/analytics/analytics.component';
-import { SettingsComponent } from './features/settings/settings.component';
-import { LoginComponent } from './features/auth/login/login.component';
-import { AcceptInvitationComponent } from './features/auth/accept-invitation/accept-invitation.component';
-import { UsersAdminComponent } from './features/settings/users-admin/users-admin.component';
 import { authGuard } from './core/guards/auth.guard';
 import { guestGuard } from './core/guards/guest.guard';
 import { roleGuard } from './core/guards/role.guard';
@@ -18,12 +7,12 @@ import { roleGuard } from './core/guards/role.guard';
 export const routes: Routes = [
   {
     path: 'login',
-    component: LoginComponent,
+    loadComponent: () => import('./features/auth/login/login.component').then(m => m.LoginComponent),
     canActivate: [guestGuard]
   },
   {
     path: 'accept-invitation',
-    component: AcceptInvitationComponent,
+    loadComponent: () => import('./features/auth/accept-invitation/accept-invitation.component').then(m => m.AcceptInvitationComponent),
     canActivate: [guestGuard]
   },
   {
@@ -32,18 +21,45 @@ export const routes: Routes = [
     canActivate: [authGuard],
     children: [
       { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
-      { path: 'dashboard', component: DashboardComponent },
-      { path: 'monitors', component: MonitorListComponent },
-      { path: 'monitors/new', component: MonitorFormComponent },
-      { path: 'monitors/:id', component: MonitorDetailsComponent },
-      { path: 'monitors/:id/edit', component: MonitorFormComponent },
-      { path: 'alerts', component: AlertsComponent },
-      { path: 'incidents', component: IncidentsComponent },
-      { path: 'analytics', component: AnalyticsComponent },
-      { path: 'settings', component: SettingsComponent },
+      {
+        path: 'dashboard',
+        loadComponent: () => import('./features/dashboard/dashboard.component').then(m => m.DashboardComponent)
+      },
+      {
+        path: 'monitors',
+        loadComponent: () => import('./features/monitors/monitor-list/monitor-list.component').then(m => m.MonitorListComponent)
+      },
+      {
+        path: 'monitors/new',
+        loadComponent: () => import('./features/monitors/monitor-form/monitor-form.component').then(m => m.MonitorFormComponent)
+      },
+      {
+        path: 'monitors/:id',
+        loadComponent: () => import('./features/monitors/monitor-details/monitor-details.component').then(m => m.MonitorDetailsComponent)
+      },
+      {
+        path: 'monitors/:id/edit',
+        loadComponent: () => import('./features/monitors/monitor-form/monitor-form.component').then(m => m.MonitorFormComponent)
+      },
+      {
+        path: 'alerts',
+        loadComponent: () => import('./features/alerts/alerts.component').then(m => m.AlertsComponent)
+      },
+      {
+        path: 'incidents',
+        loadComponent: () => import('./features/incidents/incidents.component').then(m => m.IncidentsComponent)
+      },
+      {
+        path: 'analytics',
+        loadComponent: () => import('./features/analytics/analytics.component').then(m => m.AnalyticsComponent)
+      },
+      {
+        path: 'settings',
+        loadComponent: () => import('./features/settings/settings.component').then(m => m.SettingsComponent)
+      },
       {
         path: 'settings/users',
-        component: UsersAdminComponent,
+        loadComponent: () => import('./features/settings/users-admin/users-admin.component').then(m => m.UsersAdminComponent),
         canActivate: [roleGuard('ADMIN')]
       }
     ]
