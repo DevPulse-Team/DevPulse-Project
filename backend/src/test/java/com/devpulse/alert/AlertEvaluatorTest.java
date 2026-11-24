@@ -73,6 +73,9 @@ class AlertEvaluatorTest {
     @Mock
     private UserSettingsRepository userSettingsRepository;
 
+    @Mock
+    private com.devpulse.realtime.publisher.RealtimePublisher realtimePublisher;
+
     private AlertEvaluator alertEvaluator;
 
     private User owner;
@@ -83,7 +86,7 @@ class AlertEvaluatorTest {
     void setUp() {
         alertEvaluator = new AlertEvaluator(alertRepository, alertRuleRepository, incidentRepository,
                 incidentEventRepository, incidentRecommendationRepository, recommendationRepository,
-                notificationService, monitorRepository, checkResultRepository, userSettingsRepository);
+                notificationService, monitorRepository, checkResultRepository, userSettingsRepository, realtimePublisher);
 
         owner = new User();
         owner.setId(UUID.randomUUID());

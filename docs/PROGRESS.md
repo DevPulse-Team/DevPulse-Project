@@ -13,34 +13,25 @@ Last Updated: 2026-11-24
 | **Phase 5** | History & Metrics | **DONE** | `CheckResultDto`, `CheckHistoryService` (multi-tenant 404 isolation, pagination, status and date range filtering), `CheckHistoryController` (`GET /api/v1/monitors/{monitorId}/checks`), `HourlyAggregationJob` (scheduled hourly rollups, P50/P95/P99 latency calculation, idempotent upserts), `RetentionJob` (nightly scheduled purge for check_results, metric_aggregations with Micrometer metrics), Frontend `check.model.ts`, `CheckService`, Monitor details History tab with real data table and pagination. 10/10 frontend tests passing. |
 | **Phase 6** | Angular Dashboard | **DONE** | Backend Analytics module (`AnalyticsService`, `AnalyticsController`, DTOs for summary, availability, latency, error-rate, slowest-monitors), time-range parsing (`1h`, `24h`, `7d`, `30d`), multi-tenant scoping. Frontend `analytics.model.ts`, `AnalyticsService`, `DashboardComponent` (KPI cards: total monitors with status breakdown, availability percentage, average/p95 latency, active incidents; theme-reactive ECharts availability and latency distribution; monitors status breakdown table; genuine empty states; route lazy-loading with 327.27 kB initial bundle). 12/12 frontend tests passing. |
 | **Phase 7** | Alerts, Incidents, Recommendations & Notifications | **DONE** | Migrations V5–V7, alert rules engine, deduplication, cooldown, incident state machine, incident timeline, recommendations catalogue, in-app notification feed & count, automatic recovery resolution. Angular Alerts (Active/History), Incidents (inspect, timeline, recommendations, similar incidents), Notifications page & navbar bell, Monitor details rules/incidents tabs. 16/16 frontend unit tests passing, production build 333 kB. |
-| **Phase 8** | Real Time with WebSocket / STOMP | **IN PROGRESS (NEXT)** | Private per-user STOMP queues, post-commit transaction events, client reconnection and REST resynchronization. |
-| **Phase 9** | Analytics | **PENDING** | P50/P95/P99 latency distribution, uptime series, slowest endpoints ranking. |
+| **Phase 8** | Real Time with WebSocket / STOMP | **DONE** | Private per-user STOMP queues (`/queue/monitors`, `/queue/alerts`, `/queue/incidents`, `/queue/notifications`), CONNECT Bearer auth interceptor, SUBSCRIBE destination isolation, max 5 concurrent sessions enforcement, 30s session expiry reaper, 10s heartbeats, 64 KiB message size limit. Post-commit transaction delivery (`RealtimePublisher`). Angular `RealtimeService` (RxStomp, typed streams, exponential backoff, event deduplication, `resync$` stream), navbar live status indicator (Live/Reconnecting/Offline), live UI updates for Dashboard, Monitors, Alerts, Incidents, and Notifications. 19/19 tests passing, production build passing (364.4 kB initial bundle). |
+| **Phase 9** | Analytics | **IN PROGRESS (NEXT)** | Dedicated Analytics view with range selector (1h/24h/7d/30d), target filter, P50/P95/P99 latency distribution breakdown, uptime series, slowest endpoints ranking table. |
 | **Phase 10** | Security Hardening & Quality Gates | **PENDING** | Comprehensive authorization matrix, log masking verification, accessibility audit, full regression test suite. |
 | **Phase 11** | Dockerization & CI/CD | **PENDING** | Full Docker Compose validation, GitHub Actions CI workflow, Dependabot, production documentation. |
 
 ---
 
-## 2. Verified Evidence for Phase 7
-- **Database Migrations:**
-  - `V5__recommendations.sql`: seeded with catalog of actionable remediation guides.
-  - `V6__alerting_and_incidents.sql`: `alert_rules`, `incidents`, `alerts`, `incident_events`, `incident_recommendations`.
-  - `V7__notifications.sql`: `notifications` table with user isolation and in-app/email status.
-- **Backend Alert & Incident Engine:**
-  - `AlertEvaluator`: `@EventListener` responding to `CheckBatchPersistedEvent`.
-  - Consecutive failures, P95 latency breaches, and high error rate detection.
-  - Database-enforced partial unique constraint deduplication and cooldown support.
-  - Automatic incident opening, timeline event emission, cause classification, recommendation attachment.
-  - Automatic recovery: auto-resolves alerts and incidents when monitor returns to UP.
-  - Provisioning of 3 default rules on monitor creation.
-  - REST controllers: `AlertController`, `IncidentController`, `NotificationController`, `RecommendationController`.
-  - Unit tests: `AlertServiceTest`, `IncidentServiceTest`, `AlertEvaluatorTest`.
-- **Frontend Features:**
-  - Models & Services: `alert.service.ts`, `incident.service.ts`, `notification.service.ts`, `recommendation.service.ts`.
-  - `AlertsComponent`: Active vs History tabs, severity filters, acknowledge & resolve actions.
-  - `IncidentsComponent`: status filters, inspect modal with summary, actionable recommendations, chronological timeline, similar past incidents.
-  - `NotificationsComponent`: unread filter, mark as read, mark all read.
-  - `NavbarComponent`: bell with unread badge count signal and router link.
-  - `SidebarComponent`: navigation entry for Notifications.
-  - `MonitorDetailsComponent`: Alert Rules tab with inline toggle/editing, Incidents tab with real data.
-  - `DashboardComponent`: Recent Alerts and Recent Incidents live cards.
-  - Tests: 16/16 tests passing in Vitest (`app.spec.ts`), production build passing with 333 kB initial bundle.
+## 2. Verified Evidence for Phase 8
+- **Backend STOMP Infrastructure & Security:**
+  - `WebSocketConfig`: Native `/ws` STOMP endpoint (no SockJS per §15), configured with allowed origins, 10s bidirectional heartbeats via `ThreadPoolTaskScheduler`, 64 KiB message size limit, session connection decorator.
+  - `StompChannelInterceptor`: Validates `Authorization: Bearer <token>` on CONNECT, verifies user enabled and token_version against database, limits max 5 concurrent WebSocket sessions per user, rejects all client `SEND` frames, enforces subscription destination whitelist (`/user/queue/**`).
+  - `WebSocketSessionTracker` & `SessionExpiryReaper`: Session registry with concurrent user limits; scheduled task every 30s closing sessions with expired tokens with status code 4002.
+  - `RealtimePublisher`: Safe event distribution to `/user/queue/**` with post-commit transaction synchronization (`TransactionSynchronizationManager`) and `devpulse.realtime.publish.failed` Micrometer counter.
+  - Domain Event Integration: `AlertEvaluator`, `AlertService`, `IncidentService`, `NotificationService`, and `RealtimeEventListener` wire into `RealtimePublisher` to dispatch `MONITOR_STATUS_CHANGED`, `METRIC_UPDATED`, `ALERT_CREATED`, `ALERT_UPDATED`, `INCIDENT_CREATED`, `INCIDENT_UPDATED`, `INCIDENT_RESOLVED`, `NOTIFICATION_CREATED`.
+  - Unit tests: `StompSecurityTest`, updated `AlertEvaluatorTest`, `AlertServiceTest`, `IncidentServiceTest`.
+- **Frontend Realtime Architecture:**
+  - `RealtimeService`: Built on `@stomp/rx-stomp` and `@stomp/stompjs`. Exposes `connectionState` signal (`CONNECTING | CONNECTED | RECONNECTING | DISCONNECTED`), typed streams per event type, exponential backoff with jitter (1s → 30s), token injection in `beforeConnect`, and 1000-element event deduplication by `eventId`.
+  - Reconnection & Resync: Emits `resync$` on reconnect; feature components automatically reload ground-truth data via REST.
+  - Offline Resilience: 60s soft refresh interval while disconnected; app functions via REST when WebSocket is blocked.
+  - `NavbarComponent`: Live connection status badge (Green = Live, Amber = Reconnecting, Gray = Offline) with real-time notification badge incrementing.
+  - Real-time updates wired in `DashboardComponent`, `MonitorListComponent`, `AlertsComponent`, `IncidentsComponent`, `NotificationsComponent`.
+  - Tests: 19/19 frontend tests passing in Vitest (`app.spec.ts`), production build successful.

@@ -1,9 +1,11 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { NotificationService } from '../../core/services/notification.service';
 import { NotificationItem } from '../../core/models/notification.model';
 import { ToastService } from '../../core/services/toast.service';
+import { RealtimeService } from '../../core/services/realtime.service';
 
 @Component({
   selector: 'app-notifications',
@@ -152,16 +154,34 @@ import { ToastService } from '../../core/services/toast.service';
     </div>
   `
 })
-export class NotificationsComponent implements OnInit {
+export class NotificationsComponent implements OnInit, OnDestroy {
   readonly notificationService = inject(NotificationService);
   private readonly toast = inject(ToastService);
+  readonly realtimeService = inject(RealtimeService);
 
   readonly notifications = signal<NotificationItem[]>([]);
   readonly isLoading = signal<boolean>(false);
   readonly unreadOnly = signal<boolean>(false);
+  private subs = new Subscription();
 
   ngOnInit(): void {
     this.loadNotifications();
+
+    this.subs.add(
+      this.realtimeService.resync$.subscribe(() => {
+        this.loadNotifications();
+      })
+    );
+
+    this.subs.add(
+      this.realtimeService.notifications$.subscribe(() => {
+        this.loadNotifications();
+      })
+    );
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
   }
 
   setFilter(unreadOnly: boolean): void {

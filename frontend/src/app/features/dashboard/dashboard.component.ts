@@ -1,11 +1,22 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { AnalyticsService } from '../../core/services/analytics.service';
 import { MonitorService } from '../../core/services/monitor.service';
 import { AlertService } from '../../core/services/alert.service';
 import { IncidentService } from '../../core/services/incident.service';
+import { RealtimeService } from '../../core/services/realtime.service';
+import {
+  MonitorStatusChangedPayload,
+  MetricUpdatedPayload,
+  AlertCreatedPayload,
+  AlertUpdatedPayload,
+  IncidentCreatedPayload,
+  IncidentUpdatedPayload,
+  IncidentResolvedPayload
+} from '../../core/models/realtime.model';
 import { AnalyticsSummary, AvailabilityPoint, LatencyPoint } from '../../core/models/analytics.model';
 import { MonitorSummary } from '../../core/models/monitor.model';
 import { Alert } from '../../core/models/alert.model';
@@ -295,11 +306,12 @@ import type { EChartsOption } from 'echarts';
     </div>
   `
 })
-export class DashboardComponent implements OnInit {
+export class DashboardComponent implements OnInit, OnDestroy {
   private analyticsService = inject(AnalyticsService);
   private monitorService = inject(MonitorService);
   private alertService = inject(AlertService);
   private incidentService = inject(IncidentService);
+  readonly realtimeService = inject(RealtimeService);
 
   readonly loading = signal<boolean>(true);
   readonly summary = signal<AnalyticsSummary | null>(null);
@@ -310,9 +322,109 @@ export class DashboardComponent implements OnInit {
   readonly latencyChartOption = signal<EChartsOption | null>(null);
 
   selectedRange = '24h';
+  private subs = new Subscription();
+  private softRefreshTimer: any = null;
 
   ngOnInit(): void {
     this.loadDashboardData();
+    this.initRealtimeSubscriptions();
+    this.startSoftRefreshTimer();
+  }
+
+  private initRealtimeSubscriptions(): void {
+    // REST resync after reconnect
+    this.subs.add(
+      this.realtimeService.resync$.subscribe(() => {
+        this.loadDashboardData();
+      })
+    );
+
+    // Live monitor metrics & status updates
+    this.subs.add(
+      this.realtimeService.monitors$.subscribe(event => {
+        if (event.type === 'MONITOR_STATUS_CHANGED') {
+          const payload = event.payload as MonitorStatusChangedPayload;
+          this.monitors.update(list =>
+            list.map(m =>
+              m.id === payload.monitorId
+                ? {
+                    ...m,
+                    status: payload.status,
+                    lastLatencyMs: payload.latencyMs,
+                    lastHttpStatus: payload.httpStatus,
+                    lastCheckedAt: payload.changedAt
+                  }
+                : m
+            )
+          );
+          // Refresh summary counters
+          this.analyticsService.getSummary(this.selectedRange).subscribe(s => this.summary.set(s));
+        } else if (event.type === 'METRIC_UPDATED') {
+          const payload = event.payload as MetricUpdatedPayload;
+          this.monitors.update(list =>
+            list.map(m =>
+              m.id === payload.monitorId
+                ? {
+                    ...m,
+                    lastLatencyMs: payload.latencyMs,
+                    lastHttpStatus: payload.httpStatus,
+                    lastCheckedAt: payload.checkedAt
+                  }
+                : m
+            )
+          );
+        }
+      })
+    );
+
+    // Live alert events
+    this.subs.add(
+      this.realtimeService.alerts$.subscribe(event => {
+        if (event.type === 'ALERT_CREATED') {
+          this.loadRecentAlertsAndIncidents();
+        } else if (event.type === 'ALERT_UPDATED') {
+          const payload = event.payload as AlertUpdatedPayload;
+          this.recentAlerts.update(alerts =>
+            alerts.map(a =>
+              a.id === payload.alertId
+                ? {
+                    ...a,
+                    status: payload.status as any,
+                    acknowledgedAt: payload.acknowledgedAt,
+                    resolvedAt: payload.resolvedAt,
+                    resolutionType: payload.resolutionType as any
+                  }
+                : a
+            )
+          );
+        }
+      })
+    );
+
+    // Live incident events
+    this.subs.add(
+      this.realtimeService.incidents$.subscribe(event => {
+        this.loadRecentAlertsAndIncidents();
+        this.analyticsService.getSummary(this.selectedRange).subscribe(s => this.summary.set(s));
+      })
+    );
+  }
+
+  private startSoftRefreshTimer(): void {
+    if (typeof window !== 'undefined') {
+      this.softRefreshTimer = setInterval(() => {
+        if (this.realtimeService.connectionState() !== 'CONNECTED') {
+          this.loadDashboardData();
+        }
+      }, 60000);
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
+    if (this.softRefreshTimer) {
+      clearInterval(this.softRefreshTimer);
+    }
   }
 
   onRangeChange(): void {

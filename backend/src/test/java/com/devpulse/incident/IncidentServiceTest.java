@@ -58,6 +58,9 @@ class IncidentServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private com.devpulse.realtime.publisher.RealtimePublisher realtimePublisher;
+
     private IncidentService incidentService;
 
     private User owner;
@@ -68,7 +71,7 @@ class IncidentServiceTest {
     @BeforeEach
     void setUp() {
         incidentService = new IncidentService(incidentRepository, incidentEventRepository,
-                incidentRecommendationRepository, alertRepository, userRepository);
+                incidentRecommendationRepository, alertRepository, userRepository, realtimePublisher);
 
         owner = new User();
         owner.setId(UUID.randomUUID());

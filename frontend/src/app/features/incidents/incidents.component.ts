@@ -1,9 +1,12 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { IncidentService } from '../../core/services/incident.service';
 import { Incident, IncidentDetail } from '../../core/models/incident.model';
 import { ToastService } from '../../core/services/toast.service';
+import { RealtimeService } from '../../core/services/realtime.service';
+import { IncidentUpdatedPayload, IncidentResolvedPayload } from '../../core/models/realtime.model';
 
 @Component({
   selector: 'app-incidents',
@@ -260,18 +263,92 @@ import { ToastService } from '../../core/services/toast.service';
     </div>
   `
 })
-export class IncidentsComponent implements OnInit {
+export class IncidentsComponent implements OnInit, OnDestroy {
   private readonly incidentService = inject(IncidentService);
   private readonly toast = inject(ToastService);
+  readonly realtimeService = inject(RealtimeService);
 
   readonly incidents = signal<Incident[]>([]);
   readonly isLoading = signal<boolean>(false);
   readonly selectedStatus = signal<string>('');
   readonly selectedIncident = signal<IncidentDetail | null>(null);
   readonly similarIncidents = signal<Incident[]>([]);
+  private subs = new Subscription();
+  private softRefreshTimer: any = null;
 
   ngOnInit(): void {
     this.loadIncidents();
+    this.initRealtimeSubscriptions();
+    this.startSoftRefreshTimer();
+  }
+
+  private initRealtimeSubscriptions(): void {
+    this.subs.add(
+      this.realtimeService.resync$.subscribe(() => {
+        this.loadIncidents();
+        const cur = this.selectedIncident();
+        if (cur) {
+          this.openDetail(cur.id);
+        }
+      })
+    );
+
+    this.subs.add(
+      this.realtimeService.incidents$.subscribe(event => {
+        if (event.type === 'INCIDENT_CREATED') {
+          this.loadIncidents();
+        } else if (event.type === 'INCIDENT_UPDATED') {
+          const payload = event.payload as IncidentUpdatedPayload;
+          this.incidents.update(list =>
+            list.map(inc =>
+              inc.id === payload.incidentId
+                ? { ...inc, status: payload.status as any, acknowledgedAt: payload.acknowledgedAt }
+                : inc
+            )
+          );
+          const cur = this.selectedIncident();
+          if (cur && cur.id === payload.incidentId) {
+            this.openDetail(cur.id);
+          }
+        } else if (event.type === 'INCIDENT_RESOLVED') {
+          const payload = event.payload as IncidentResolvedPayload;
+          this.incidents.update(list =>
+            list.map(inc =>
+              inc.id === payload.incidentId
+                ? {
+                    ...inc,
+                    status: 'RESOLVED' as any,
+                    resolvedAt: payload.resolvedAt,
+                    resolutionType: payload.resolutionType as any,
+                    durationSeconds: payload.durationSeconds
+                  }
+                : inc
+            )
+          );
+          const cur = this.selectedIncident();
+          if (cur && cur.id === payload.incidentId) {
+            this.openDetail(cur.id);
+          }
+        }
+      })
+    );
+  }
+
+  private startSoftRefreshTimer(): void {
+    if (typeof window !== 'undefined') {
+      this.softRefreshTimer = setInterval(() => {
+        if (this.realtimeService.connectionState() !== 'CONNECTED') {
+          this.loadIncidents();
+        }
+      }, 60000);
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
+    if (this.softRefreshTimer) {
+      clearInterval(this.softRefreshTimer);
+    }
   }
 
   onStatusFilterChange(event: Event): void {
@@ -343,7 +420,7 @@ export class IncidentsComponent implements OnInit {
     });
   }
 
-  formatDuration(seconds?: number): string {
+  formatDuration(seconds?: number | null): string {
     if (!seconds && seconds !== 0) return 'Ongoing';
     if (seconds < 60) return `${seconds}s`;
     const mins = Math.floor(seconds / 60);

@@ -16,11 +16,11 @@ export interface Alert {
   occurrences: number;
   firstTriggeredAt: string;
   lastTriggeredAt: string;
-  acknowledgedAt?: string;
-  acknowledgedBy?: string;
-  resolvedAt?: string;
-  resolutionType?: 'AUTO' | 'MANUAL';
-  incidentId?: string;
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
+  resolvedAt?: string | null;
+  resolutionType?: 'AUTO' | 'MANUAL' | null;
+  incidentId?: string | null;
 }
 
 export interface AlertRule {

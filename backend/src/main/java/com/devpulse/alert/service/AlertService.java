@@ -21,6 +21,10 @@ import com.devpulse.common.exception.ResourceNotFoundException;
 import com.devpulse.incident.model.ResolutionType;
 import com.devpulse.monitor.model.Monitor;
 import com.devpulse.monitor.repository.MonitorRepository;
+import com.devpulse.realtime.model.AlertUpdatedPayload;
+import com.devpulse.realtime.model.RealtimeEvent;
+import com.devpulse.realtime.model.RealtimeEventType;
+import com.devpulse.realtime.publisher.RealtimePublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -38,15 +42,18 @@ public class AlertService {
     private final AlertRuleRepository alertRuleRepository;
     private final MonitorRepository monitorRepository;
     private final UserRepository userRepository;
+    private final RealtimePublisher realtimePublisher;
 
     public AlertService(AlertRepository alertRepository,
                         AlertRuleRepository alertRuleRepository,
                         MonitorRepository monitorRepository,
-                        UserRepository userRepository) {
+                        UserRepository userRepository,
+                        RealtimePublisher realtimePublisher) {
         this.alertRepository = alertRepository;
         this.alertRuleRepository = alertRuleRepository;
         this.monitorRepository = monitorRepository;
         this.userRepository = userRepository;
+        this.realtimePublisher = realtimePublisher;
     }
 
     @Transactional(readOnly = true)
@@ -85,7 +92,19 @@ public class AlertService {
         alert.setAcknowledgedBy(user);
         alert.setUpdatedAt(Instant.now());
 
-        return AlertDto.from(alertRepository.save(alert));
+        Alert saved = alertRepository.save(alert);
+        realtimePublisher.publishAlertEvent(
+                saved.getMonitor().getOwner().getId(),
+                RealtimeEvent.of(RealtimeEventType.ALERT_UPDATED, new AlertUpdatedPayload(
+                        saved.getId(),
+                        saved.getMonitor().getId(),
+                        saved.getStatus(),
+                        saved.getAcknowledgedAt(),
+                        saved.getResolvedAt(),
+                        saved.getResolutionType()
+                ))
+        );
+        return AlertDto.from(saved);
     }
 
     public AlertDto resolveAlert(UUID id, UserPrincipal currentUser) {
@@ -105,7 +124,19 @@ public class AlertService {
         alert.setResolutionType(ResolutionType.MANUAL);
         alert.setUpdatedAt(Instant.now());
 
-        return AlertDto.from(alertRepository.save(alert));
+        Alert saved = alertRepository.save(alert);
+        realtimePublisher.publishAlertEvent(
+                saved.getMonitor().getOwner().getId(),
+                RealtimeEvent.of(RealtimeEventType.ALERT_UPDATED, new AlertUpdatedPayload(
+                        saved.getId(),
+                        saved.getMonitor().getId(),
+                        saved.getStatus(),
+                        saved.getAcknowledgedAt(),
+                        saved.getResolvedAt(),
+                        saved.getResolutionType()
+                ))
+        );
+        return AlertDto.from(saved);
     }
 
     @Transactional(readOnly = true)

@@ -12,6 +12,7 @@ import { AnalyticsService } from './core/services/analytics.service';
 import { AlertService } from './core/services/alert.service';
 import { IncidentService } from './core/services/incident.service';
 import { NotificationService } from './core/services/notification.service';
+import { RealtimeService } from './core/services/realtime.service';
 import { StatusBadgeComponent } from './shared/components/status-badge/status-badge.component';
 
 describe('DevPulse Frontend Tests', () => {
@@ -545,6 +546,82 @@ describe('DevPulse Frontend Tests', () => {
       readAllReq.flush({ updated: 2 });
 
       expect(notificationService.unreadCount()).toBe(0);
+    });
+  });
+
+  describe('Phase 8 - Real Time with WebSocket / STOMP', () => {
+    let realtimeService: RealtimeService;
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        providers: [
+          provideRouter([]),
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          AuthService,
+          RealtimeService
+        ]
+      }).compileComponents();
+
+      realtimeService = TestBed.inject(RealtimeService);
+    });
+
+    it('should initialize in DISCONNECTED state and expose typed streams', () => {
+      expect(realtimeService.connectionState()).toBe('DISCONNECTED');
+      expect(realtimeService.monitors$).toBeDefined();
+      expect(realtimeService.alerts$).toBeDefined();
+      expect(realtimeService.incidents$).toBeDefined();
+      expect(realtimeService.notifications$).toBeDefined();
+      expect(realtimeService.resync$).toBeDefined();
+    });
+
+    it('should deduplicate incoming realtime events by eventId', () => {
+      const received: any[] = [];
+      realtimeService.monitors$.subscribe(e => received.push(e));
+
+      const handleIncoming = (realtimeService as any).handleIncoming.bind(realtimeService);
+      const envelope = {
+        eventId: 'evt-unique-1',
+        type: 'MONITOR_STATUS_CHANGED',
+        occurredAt: new Date().toISOString(),
+        payload: { monitorId: 'm-1', name: 'API', previousStatus: 'UP', status: 'DOWN', latencyMs: 500, httpStatus: 500, changedAt: new Date().toISOString() }
+      };
+
+      // Deliver duplicate envelope twice
+      handleIncoming(JSON.stringify(envelope), (realtimeService as any).monitorsSubject);
+      handleIncoming(JSON.stringify(envelope), (realtimeService as any).monitorsSubject);
+
+      expect(received.length).toBe(1);
+      expect(received[0].eventId).toBe('evt-unique-1');
+      expect(received[0].payload.status).toBe('DOWN');
+    });
+
+    it('should route alert and notification events to their respective streams', () => {
+      const alerts: any[] = [];
+      const notifs: any[] = [];
+      realtimeService.alerts$.subscribe(a => alerts.push(a));
+      realtimeService.notifications$.subscribe(n => notifs.push(n));
+
+      const handleIncoming = (realtimeService as any).handleIncoming.bind(realtimeService);
+
+      handleIncoming(JSON.stringify({
+        eventId: 'alert-evt-1',
+        type: 'ALERT_CREATED',
+        occurredAt: new Date().toISOString(),
+        payload: { alertId: 'a-1', monitorId: 'm-1', title: 'Consecutive failures' }
+      }), (realtimeService as any).alertsSubject);
+
+      handleIncoming(JSON.stringify({
+        eventId: 'notif-evt-1',
+        type: 'NOTIFICATION_CREATED',
+        occurredAt: new Date().toISOString(),
+        payload: { notificationId: 'n-1', title: 'Service alert' }
+      }), (realtimeService as any).notificationsSubject);
+
+      expect(alerts.length).toBe(1);
+      expect(alerts[0].payload.alertId).toBe('a-1');
+      expect(notifs.length).toBe(1);
+      expect(notifs[0].payload.notificationId).toBe('n-1');
     });
   });
 });

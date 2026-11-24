@@ -1,9 +1,11 @@
-import { Component, EventEmitter, OnInit, Output, inject } from '@angular/core';
+import { Component, EventEmitter, OnInit, OnDestroy, Output, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { ThemeService } from '../../core/services/theme.service';
 import { AuthService } from '../../core/services/auth.service';
 import { NotificationService } from '../../core/services/notification.service';
+import { RealtimeService } from '../../core/services/realtime.service';
 
 @Component({
   selector: 'app-navbar',
@@ -35,6 +37,24 @@ import { NotificationService } from '../../core/services/notification.service';
           </div>
 
           <div class="flex items-center gap-2 sm:gap-3">
+            <!-- Realtime Connection Status Indicator -->
+            <div class="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full border transition-colors"
+                 [ngClass]="{
+                   'bg-green-50 border-green-200 text-green-700 dark:bg-green-950/40 dark:border-green-800 dark:text-green-300': realtimeService.connectionState() === 'CONNECTED',
+                   'bg-amber-50 border-amber-200 text-amber-700 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300': realtimeService.connectionState() === 'CONNECTING' || realtimeService.connectionState() === 'RECONNECTING',
+                   'bg-gray-100 border-gray-200 text-gray-600 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400': realtimeService.connectionState() === 'DISCONNECTED'
+                 }">
+              <span class="w-2 h-2 rounded-full"
+                    [ngClass]="{
+                      'bg-green-500 animate-pulse': realtimeService.connectionState() === 'CONNECTED',
+                      'bg-amber-500 animate-ping': realtimeService.connectionState() === 'CONNECTING' || realtimeService.connectionState() === 'RECONNECTING',
+                      'bg-gray-400': realtimeService.connectionState() === 'DISCONNECTED'
+                    }"></span>
+              <span class="hidden sm:inline">
+                {{ realtimeService.connectionState() === 'CONNECTED' ? 'Live' : (realtimeService.connectionState() === 'DISCONNECTED' ? 'Offline' : 'Reconnecting') }}
+              </span>
+            </div>
+
             <!-- Notification Bell -->
             <a
               routerLink="/notifications"
@@ -94,19 +114,38 @@ import { NotificationService } from '../../core/services/notification.service';
     </nav>
   `
 })
-export class NavbarComponent implements OnInit {
+export class NavbarComponent implements OnInit, OnDestroy {
   @Output() toggleSidebar = new EventEmitter<void>();
   readonly themeService = inject(ThemeService);
   readonly authService = inject(AuthService);
   readonly notificationService = inject(NotificationService);
+  readonly realtimeService = inject(RealtimeService);
+
+  private subs = new Subscription();
 
   ngOnInit(): void {
     if (this.authService.isAuthenticated()) {
       this.notificationService.refreshUnreadCount();
     }
+
+    this.subs.add(
+      this.realtimeService.notifications$.subscribe(() => {
+        this.notificationService.refreshUnreadCount();
+      })
+    );
+
+    this.subs.add(
+      this.realtimeService.resync$.subscribe(() => {
+        this.notificationService.refreshUnreadCount();
+      })
+    );
   }
 
   onLogout(): void {
     this.authService.logout().subscribe();
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
   }
 }

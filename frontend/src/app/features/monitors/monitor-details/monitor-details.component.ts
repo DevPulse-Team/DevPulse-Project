@@ -603,7 +603,7 @@ export class MonitorDetailsComponent implements OnInit {
     }
   }
 
-  formatDuration(seconds?: number): string {
+  formatDuration(seconds?: number | null): string {
     if (!seconds && seconds !== 0) return 'Ongoing';
     if (seconds < 60) return `${seconds}s`;
     const mins = Math.floor(seconds / 60);

@@ -33,11 +33,11 @@ export interface Incident {
   status: IncidentStatus;
   cause: IncidentCause;
   startedAt: string;
-  acknowledgedAt?: string;
-  acknowledgedBy?: string;
-  resolvedAt?: string;
-  resolutionType?: ResolutionType;
-  durationSeconds?: number;
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
+  resolvedAt?: string | null;
+  resolutionType?: ResolutionType | null;
+  durationSeconds?: number | null;
 }
 
 export interface IncidentEvent {
@@ -58,11 +58,11 @@ export interface IncidentDetail {
   status: IncidentStatus;
   cause: IncidentCause;
   startedAt: string;
-  acknowledgedAt?: string;
-  acknowledgedBy?: string;
-  resolvedAt?: string;
-  resolutionType?: ResolutionType;
-  durationSeconds?: number;
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
+  resolvedAt?: string | null;
+  resolutionType?: ResolutionType | null;
+  durationSeconds?: number | null;
   alerts: Alert[];
   recommendations: Recommendation[];
   timeline: IncidentEvent[];

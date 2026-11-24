@@ -26,6 +26,12 @@ import com.devpulse.incident.repository.IncidentEventRepository;
 import com.devpulse.incident.repository.IncidentRecommendationRepository;
 import com.devpulse.incident.repository.IncidentRepository;
 import com.devpulse.recommendation.dto.RecommendationDto;
+import com.devpulse.realtime.model.AlertUpdatedPayload;
+import com.devpulse.realtime.model.IncidentResolvedPayload;
+import com.devpulse.realtime.model.IncidentUpdatedPayload;
+import com.devpulse.realtime.model.RealtimeEvent;
+import com.devpulse.realtime.model.RealtimeEventType;
+import com.devpulse.realtime.publisher.RealtimePublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -46,17 +52,20 @@ public class IncidentService {
     private final IncidentRecommendationRepository incidentRecommendationRepository;
     private final AlertRepository alertRepository;
     private final UserRepository userRepository;
+    private final RealtimePublisher realtimePublisher;
 
     public IncidentService(IncidentRepository incidentRepository,
                            IncidentEventRepository incidentEventRepository,
                            IncidentRecommendationRepository incidentRecommendationRepository,
                            AlertRepository alertRepository,
-                           UserRepository userRepository) {
+                           UserRepository userRepository,
+                           RealtimePublisher realtimePublisher) {
         this.incidentRepository = incidentRepository;
         this.incidentEventRepository = incidentEventRepository;
         this.incidentRecommendationRepository = incidentRecommendationRepository;
         this.alertRepository = alertRepository;
         this.userRepository = userRepository;
+        this.realtimePublisher = realtimePublisher;
     }
 
     @Transactional(readOnly = true)
@@ -102,6 +111,16 @@ public class IncidentService {
                 "Incident acknowledged by " + user.getDisplayName());
         incidentEventRepository.save(event);
 
+        realtimePublisher.publishIncidentEvent(
+                saved.getMonitor().getOwner().getId(),
+                RealtimeEvent.of(RealtimeEventType.INCIDENT_UPDATED, new IncidentUpdatedPayload(
+                        saved.getId(),
+                        saved.getMonitor().getId(),
+                        saved.getStatus(),
+                        saved.getAcknowledgedAt()
+                ))
+        );
+
         return buildIncidentDetail(saved);
     }
 
@@ -135,12 +154,37 @@ public class IncidentService {
                 alert.setResolutionType(ResolutionType.MANUAL);
                 alert.setUpdatedAt(now);
                 alertRepository.save(alert);
+
+                realtimePublisher.publishAlertEvent(
+                        saved.getMonitor().getOwner().getId(),
+                        RealtimeEvent.of(RealtimeEventType.ALERT_UPDATED, new AlertUpdatedPayload(
+                                alert.getId(),
+                                saved.getMonitor().getId(),
+                                alert.getStatus(),
+                                alert.getAcknowledgedAt(),
+                                alert.getResolvedAt(),
+                                alert.getResolutionType()
+                        ))
+                );
             }
         }
 
         IncidentEvent event = new IncidentEvent(saved, IncidentEventType.RESOLVED, user,
                 "Incident manually resolved by " + user.getDisplayName());
         incidentEventRepository.save(event);
+
+        long durationSeconds = saved.getStartedAt() != null ? Duration.between(saved.getStartedAt(), now).getSeconds() : 0L;
+        realtimePublisher.publishIncidentEvent(
+                saved.getMonitor().getOwner().getId(),
+                RealtimeEvent.of(RealtimeEventType.INCIDENT_RESOLVED, new IncidentResolvedPayload(
+                        saved.getId(),
+                        saved.getMonitor().getId(),
+                        saved.getMonitor().getName(),
+                        now,
+                        ResolutionType.MANUAL,
+                        durationSeconds
+                ))
+        );
 
         return buildIncidentDetail(saved);
     }

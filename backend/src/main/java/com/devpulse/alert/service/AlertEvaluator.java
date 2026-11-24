@@ -30,6 +30,13 @@ import com.devpulse.notification.service.NotificationService;
 import com.devpulse.recommendation.model.Recommendation;
 import com.devpulse.recommendation.model.RecommendationCause;
 import com.devpulse.recommendation.repository.RecommendationRepository;
+import com.devpulse.realtime.model.AlertCreatedPayload;
+import com.devpulse.realtime.model.AlertUpdatedPayload;
+import com.devpulse.realtime.model.IncidentCreatedPayload;
+import com.devpulse.realtime.model.IncidentResolvedPayload;
+import com.devpulse.realtime.model.RealtimeEvent;
+import com.devpulse.realtime.model.RealtimeEventType;
+import com.devpulse.realtime.publisher.RealtimePublisher;
 import com.devpulse.settings.model.UserSettings;
 import com.devpulse.settings.repository.UserSettingsRepository;
 import org.slf4j.Logger;
@@ -60,6 +67,7 @@ public class AlertEvaluator {
     private final MonitorRepository monitorRepository;
     private final CheckResultRepository checkResultRepository;
     private final UserSettingsRepository userSettingsRepository;
+    private final RealtimePublisher realtimePublisher;
 
     public AlertEvaluator(AlertRepository alertRepository,
                           AlertRuleRepository alertRuleRepository,
@@ -70,7 +78,8 @@ public class AlertEvaluator {
                           NotificationService notificationService,
                           MonitorRepository monitorRepository,
                           CheckResultRepository checkResultRepository,
-                          UserSettingsRepository userSettingsRepository) {
+                          UserSettingsRepository userSettingsRepository,
+                          RealtimePublisher realtimePublisher) {
         this.alertRepository = alertRepository;
         this.alertRuleRepository = alertRuleRepository;
         this.incidentRepository = incidentRepository;
@@ -81,6 +90,7 @@ public class AlertEvaluator {
         this.monitorRepository = monitorRepository;
         this.checkResultRepository = checkResultRepository;
         this.userSettingsRepository = userSettingsRepository;
+        this.realtimePublisher = realtimePublisher;
     }
 
     @EventListener
@@ -139,6 +149,18 @@ public class AlertEvaluator {
             alert.setResolutionType(ResolutionType.AUTO);
             alert.setUpdatedAt(now);
             alertRepository.save(alert);
+
+            realtimePublisher.publishAlertEvent(
+                    monitor.getOwner().getId(),
+                    RealtimeEvent.of(RealtimeEventType.ALERT_UPDATED, new AlertUpdatedPayload(
+                            alert.getId(),
+                            monitor.getId(),
+                            alert.getStatus(),
+                            alert.getAcknowledgedAt(),
+                            alert.getResolvedAt(),
+                            alert.getResolutionType()
+                    ))
+            );
         }
 
         Optional<Incident> unresolvedIncident = incidentRepository.findByMonitorIdAndStatusNot(monitor.getId(), IncidentStatus.RESOLVED);
@@ -149,6 +171,19 @@ public class AlertEvaluator {
             incident.setResolutionType(ResolutionType.AUTO);
             incident.setUpdatedAt(now);
             incidentRepository.save(incident);
+
+            long durationSeconds = incident.getStartedAt() != null ? Duration.between(incident.getStartedAt(), now).getSeconds() : 0L;
+            realtimePublisher.publishIncidentEvent(
+                    monitor.getOwner().getId(),
+                    RealtimeEvent.of(RealtimeEventType.INCIDENT_RESOLVED, new IncidentResolvedPayload(
+                            incident.getId(),
+                            monitor.getId(),
+                            monitor.getName(),
+                            now,
+                            ResolutionType.AUTO,
+                            durationSeconds
+                    ))
+            );
 
             incidentEventRepository.save(new IncidentEvent(
                     incident,
@@ -298,6 +333,20 @@ public class AlertEvaluator {
 
         Alert savedAlert = alertRepository.save(alert);
 
+        realtimePublisher.publishAlertEvent(
+                monitor.getOwner().getId(),
+                RealtimeEvent.of(RealtimeEventType.ALERT_CREATED, new AlertCreatedPayload(
+                        savedAlert.getId(),
+                        monitor.getId(),
+                        monitor.getName(),
+                        rule.getRuleType(),
+                        rule.getSeverity(),
+                        title,
+                        savedAlert.getFirstTriggeredAt(),
+                        incident != null ? incident.getId() : null
+                ))
+        );
+
         notificationService.createNotification(
                 monitor.getOwner(),
                 NotificationType.ALERT_CREATED,
@@ -335,6 +384,19 @@ public class AlertEvaluator {
                 outcome.checkedAt()
         );
         Incident savedIncident = incidentRepository.save(incident);
+
+        realtimePublisher.publishIncidentEvent(
+                monitor.getOwner().getId(),
+                RealtimeEvent.of(RealtimeEventType.INCIDENT_CREATED, new IncidentCreatedPayload(
+                        savedIncident.getId(),
+                        monitor.getId(),
+                        monitor.getName(),
+                        rule.getSeverity(),
+                        cause,
+                        savedIncident.getTitle(),
+                        savedIncident.getStartedAt()
+                ))
+        );
 
         incidentEventRepository.save(new IncidentEvent(
                 savedIncident,

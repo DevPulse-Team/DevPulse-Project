@@ -1,10 +1,13 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { MonitorService } from '../../../core/services/monitor.service';
 import { ToastService } from '../../../core/services/toast.service';
+import { RealtimeService } from '../../../core/services/realtime.service';
 import { MonitorStatus, MonitorSummary } from '../../../core/models/monitor.model';
+import { MonitorStatusChangedPayload, MetricUpdatedPayload } from '../../../core/models/realtime.model';
 import { StatusBadgeComponent } from '../../../shared/components/status-badge/status-badge.component';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
 
@@ -209,9 +212,10 @@ import { ModalComponent } from '../../../shared/components/modal/modal.component
     </div>
   `
 })
-export class MonitorListComponent implements OnInit {
+export class MonitorListComponent implements OnInit, OnDestroy {
   private monitorService = inject(MonitorService);
   private toastService = inject(ToastService);
+  readonly realtimeService = inject(RealtimeService);
 
   readonly monitors = signal<MonitorSummary[]>([]);
   readonly loading = signal<boolean>(true);
@@ -220,9 +224,73 @@ export class MonitorListComponent implements OnInit {
 
   searchQuery = '';
   selectedStatus: '' | MonitorStatus = '';
+  private subs = new Subscription();
+  private softRefreshTimer: any = null;
 
   ngOnInit(): void {
     this.loadMonitors();
+    this.initRealtimeSubscriptions();
+    this.startSoftRefreshTimer();
+  }
+
+  private initRealtimeSubscriptions(): void {
+    this.subs.add(
+      this.realtimeService.resync$.subscribe(() => {
+        this.loadMonitors();
+      })
+    );
+
+    this.subs.add(
+      this.realtimeService.monitors$.subscribe(event => {
+        if (event.type === 'MONITOR_STATUS_CHANGED') {
+          const payload = event.payload as MonitorStatusChangedPayload;
+          this.monitors.update(list =>
+            list.map(m =>
+              m.id === payload.monitorId
+                ? {
+                    ...m,
+                    status: payload.status,
+                    lastLatencyMs: payload.latencyMs,
+                    lastHttpStatus: payload.httpStatus,
+                    lastCheckedAt: payload.changedAt
+                  }
+                : m
+            )
+          );
+        } else if (event.type === 'METRIC_UPDATED') {
+          const payload = event.payload as MetricUpdatedPayload;
+          this.monitors.update(list =>
+            list.map(m =>
+              m.id === payload.monitorId
+                ? {
+                    ...m,
+                    lastLatencyMs: payload.latencyMs,
+                    lastHttpStatus: payload.httpStatus,
+                    lastCheckedAt: payload.checkedAt
+                  }
+                : m
+            )
+          );
+        }
+      })
+    );
+  }
+
+  private startSoftRefreshTimer(): void {
+    if (typeof window !== 'undefined') {
+      this.softRefreshTimer = setInterval(() => {
+        if (this.realtimeService.connectionState() !== 'CONNECTED') {
+          this.loadMonitors();
+        }
+      }, 60000);
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
+    if (this.softRefreshTimer) {
+      clearInterval(this.softRefreshTimer);
+    }
   }
 
   loadMonitors(): void {

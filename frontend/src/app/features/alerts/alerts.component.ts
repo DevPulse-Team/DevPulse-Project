@@ -1,9 +1,12 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { AlertService } from '../../core/services/alert.service';
 import { Alert } from '../../core/models/alert.model';
 import { ToastService } from '../../core/services/toast.service';
+import { RealtimeService } from '../../core/services/realtime.service';
+import { AlertUpdatedPayload } from '../../core/models/realtime.model';
 
 @Component({
   selector: 'app-alerts',
@@ -177,17 +180,76 @@ import { ToastService } from '../../core/services/toast.service';
     </div>
   `
 })
-export class AlertsComponent implements OnInit {
+export class AlertsComponent implements OnInit, OnDestroy {
   private readonly alertService = inject(AlertService);
   private readonly toast = inject(ToastService);
+  readonly realtimeService = inject(RealtimeService);
 
   readonly activeTab = signal<'active' | 'history'>('active');
   readonly selectedSeverity = signal<string>('');
   readonly alerts = signal<Alert[]>([]);
   readonly isLoading = signal<boolean>(false);
+  private subs = new Subscription();
+  private softRefreshTimer: any = null;
 
   ngOnInit(): void {
     this.loadAlerts();
+    this.initRealtimeSubscriptions();
+    this.startSoftRefreshTimer();
+  }
+
+  private initRealtimeSubscriptions(): void {
+    this.subs.add(
+      this.realtimeService.resync$.subscribe(() => {
+        this.loadAlerts();
+      })
+    );
+
+    this.subs.add(
+      this.realtimeService.alerts$.subscribe(event => {
+        if (event.type === 'ALERT_CREATED') {
+          if (this.activeTab() === 'active') {
+            this.loadAlerts();
+          }
+        } else if (event.type === 'ALERT_UPDATED') {
+          const payload = event.payload as AlertUpdatedPayload;
+          if (payload.status === 'RESOLVED' && this.activeTab() === 'active') {
+            this.alerts.update(list => list.filter(a => a.id !== payload.alertId));
+          } else {
+            this.alerts.update(list =>
+              list.map(a =>
+                a.id === payload.alertId
+                  ? {
+                      ...a,
+                      status: payload.status as any,
+                      acknowledgedAt: payload.acknowledgedAt,
+                      resolvedAt: payload.resolvedAt,
+                      resolutionType: payload.resolutionType as any
+                    }
+                  : a
+              )
+            );
+          }
+        }
+      })
+    );
+  }
+
+  private startSoftRefreshTimer(): void {
+    if (typeof window !== 'undefined') {
+      this.softRefreshTimer = setInterval(() => {
+        if (this.realtimeService.connectionState() !== 'CONNECTED') {
+          this.loadAlerts();
+        }
+      }, 60000);
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
+    if (this.softRefreshTimer) {
+      clearInterval(this.softRefreshTimer);
+    }
   }
 
   setTab(tab: 'active' | 'history'): void {

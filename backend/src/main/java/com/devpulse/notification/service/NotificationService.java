@@ -16,6 +16,10 @@ import com.devpulse.notification.model.NotificationType;
 import com.devpulse.notification.repository.NotificationRepository;
 import com.devpulse.settings.model.UserSettings;
 import com.devpulse.settings.repository.UserSettingsRepository;
+import com.devpulse.realtime.model.NotificationCreatedPayload;
+import com.devpulse.realtime.model.RealtimeEvent;
+import com.devpulse.realtime.model.RealtimeEventType;
+import com.devpulse.realtime.publisher.RealtimePublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -35,11 +39,14 @@ public class NotificationService {
 
     private final NotificationRepository notificationRepository;
     private final UserSettingsRepository userSettingsRepository;
+    private final RealtimePublisher realtimePublisher;
 
     public NotificationService(NotificationRepository notificationRepository,
-                               UserSettingsRepository userSettingsRepository) {
+                               UserSettingsRepository userSettingsRepository,
+                               RealtimePublisher realtimePublisher) {
         this.notificationRepository = notificationRepository;
         this.userSettingsRepository = userSettingsRepository;
+        this.realtimePublisher = realtimePublisher;
     }
 
     public void createNotification(User user, NotificationType type, Severity severity, String title,
@@ -68,8 +75,26 @@ public class NotificationService {
                 emailRequested ? NotificationEmailStatus.PENDING : NotificationEmailStatus.NOT_REQUESTED
         );
 
-        notificationRepository.save(notification);
-        log.debug("Created notification {} for user {}", notification.getId(), user.getId());
+        Notification saved = notificationRepository.save(notification);
+        log.debug("Created notification {} for user {}", saved.getId(), user.getId());
+
+        if (inApp) {
+            NotificationCreatedPayload payload = new NotificationCreatedPayload(
+                    saved.getId(),
+                    saved.getType(),
+                    saved.getSeverity(),
+                    saved.getTitle(),
+                    saved.getMessage(),
+                    monitor != null ? monitor.getId() : null,
+                    alert != null ? alert.getId() : null,
+                    incident != null ? incident.getId() : null,
+                    saved.getCreatedAt()
+            );
+            realtimePublisher.publishNotificationEvent(
+                    user.getId(),
+                    RealtimeEvent.of(RealtimeEventType.NOTIFICATION_CREATED, payload)
+            );
+        }
     }
 
     @Transactional(readOnly = true)

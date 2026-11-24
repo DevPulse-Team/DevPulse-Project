@@ -52,6 +52,9 @@ class AlertServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private com.devpulse.realtime.publisher.RealtimePublisher realtimePublisher;
+
     private AlertService alertService;
 
     private User owner;
@@ -62,7 +65,7 @@ class AlertServiceTest {
 
     @BeforeEach
     void setUp() {
-        alertService = new AlertService(alertRepository, alertRuleRepository, monitorRepository, userRepository);
+        alertService = new AlertService(alertRepository, alertRuleRepository, monitorRepository, userRepository, realtimePublisher);
 
         owner = new User();
         owner.setId(UUID.randomUUID());

@@ -152,6 +152,7 @@ public class CheckResultBatchWriter implements SmartLifecycle {
                         .collect(Collectors.toMap(Monitor::getId, m -> m));
 
                 List<CheckResult> checkResultsToInsert = new ArrayList<>(outcomes.size());
+                List<MonitorStatusChange> statusChanges = new ArrayList<>();
 
                 for (CheckOutcome outcome : outcomes) {
                     Monitor monitor = monitorMap.get(outcome.monitorId());
@@ -173,7 +174,20 @@ public class CheckResultBatchWriter implements SmartLifecycle {
                     checkResultsToInsert.add(result);
 
                     // Update state machine
-                    monitorStateService.applyOutcome(monitor, outcome);
+                    var prevStatus = monitor.getStatus();
+                    boolean changed = monitorStateService.applyOutcome(monitor, outcome);
+                    if (changed) {
+                        statusChanges.add(new MonitorStatusChange(
+                                monitor.getId(),
+                                monitor.getOwner().getId(),
+                                monitor.getName(),
+                                prevStatus,
+                                monitor.getStatus(),
+                                outcome.latencyMs(),
+                                outcome.httpStatus(),
+                                outcome.checkedAt()
+                        ));
+                    }
 
                     executedCounter.increment();
                     if (outcome.status() == com.devpulse.check.model.CheckStatus.DOWN) {
@@ -192,11 +206,11 @@ public class CheckResultBatchWriter implements SmartLifecycle {
                     TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            eventPublisher.publishEvent(new CheckBatchPersistedEvent(outcomes));
+                            eventPublisher.publishEvent(new CheckBatchPersistedEvent(outcomes, statusChanges));
                         }
                     });
                 } else {
-                    eventPublisher.publishEvent(new CheckBatchPersistedEvent(outcomes));
+                    eventPublisher.publishEvent(new CheckBatchPersistedEvent(outcomes, statusChanges));
                 }
             });
         } catch (Exception e) {
