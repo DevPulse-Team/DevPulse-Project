@@ -1,0 +1,26 @@
+import { Component } from '@angular/core';
+import { CommonModule } from '@angular/common';
+
+@Component({
+  selector: 'app-alerts',
+  standalone: true,
+  imports: [CommonModule],
+  template: `
+    <div class="space-y-6">
+      <div class="flex items-center justify-between">
+        <div>
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Alerts</h1>
+          <p class="text-sm text-gray-500 dark:text-gray-400">Triggered thresholds and notification rules</p>
+        </div>
+      </div>
+
+      <div class="p-8 text-center bg-white rounded-lg border border-gray-200 dark:bg-gray-800 dark:border-gray-700 shadow-sm">
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-1">No active alerts</h3>
+        <p class="text-sm text-gray-500 dark:text-gray-400 max-w-sm mx-auto">
+          Alert evaluation engine arrives in Phase 7.
+        </p>
+      </div>
+    </div>
+  `
+})
+export class AlertsComponent {}
