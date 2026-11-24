@@ -31,18 +31,18 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-devpulse}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-devpulse}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-devpulse_secure_password_dev}
-      DEVPULSE_JWT_SECRET: ${DEVPULSE_JWT_SECRET}
-      DEVPULSE_ADMIN_EMAIL: ${DEVPULSE_ADMIN_EMAIL}
-      DEVPULSE_ADMIN_PASSWORD: ${DEVPULSE_ADMIN_PASSWORD}
+      DEVPULSE_JWT_SECRET: ${DEVPULSE_JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+      DEVPULSE_ADMIN_EMAIL: ${DEVPULSE_ADMIN_EMAIL:-admin@devpulse.io}
+      DEVPULSE_ADMIN_PASSWORD: ${DEVPULSE_ADMIN_PASSWORD:-AdminPassword123!}
       SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-mailpit}
       SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-1025}
     ports:
       - "8080:8080"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:8080/actuator/health | grep UP || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 6
 
   frontend:
     build:
@@ -51,9 +51,15 @@ services:
     container_name: devpulse-frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "80:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
 
 volumes:
   postgres_data:

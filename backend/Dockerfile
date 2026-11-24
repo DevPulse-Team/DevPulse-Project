@@ -14,4 +14,5 @@ USER devpulse:devpulse
 COPY --from=builder /build/target/*.jar app.jar
 EXPOSE 8080 8081
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC"
+ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
