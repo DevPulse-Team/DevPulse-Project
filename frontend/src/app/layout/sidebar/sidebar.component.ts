@@ -1,6 +1,7 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink, RouterLinkActive } from '@angular/router';
+import { AuthService } from '../../core/services/auth.service';
 
 interface NavItem {
   label: string;
@@ -22,12 +23,12 @@ interface NavItem {
     >
       <div class="h-full px-3 py-4 overflow-y-auto bg-white dark:bg-gray-800 flex flex-col justify-between">
         <ul class="space-y-1.5 font-medium">
-          @for (item of navItems; track item.route) {
+          @for (item of filteredNavItems; track item.route) {
             <li>
               <a
                 [routerLink]="item.route"
                 routerLinkActive="bg-primary-50 text-primary-600 dark:bg-gray-700 dark:text-primary-500 font-semibold"
-                [routerLinkActiveOptions]="{ exact: item.route === '/dashboard' }"
+                [routerLinkActiveOptions]="{ exact: item.route === '/dashboard' || item.route === '/settings' }"
                 class="flex items-center p-2.5 text-gray-700 rounded-lg dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 group transition-colors"
               >
                 <span class="w-5 h-5 flex items-center justify-center text-gray-500 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-white">
@@ -46,6 +47,9 @@ interface NavItem {
                     }
                     @case ('analytics') {
                       <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M2 11a1 1 0 011-1h2a1 1 0 011 1v5a1 1 0 01-1 1H3a1 1 0 01-1-1v-5zM8 7a1 1 0 011-1h2a1 1 0 011 1v9a1 1 0 01-1 1H9a1 1 0 01-1-1V7zM14 4a1 1 0 011-1h2a1 1 0 011 1v12a1 1 0 01-1 1h-2a1 1 0 01-1-1V4z"/></svg>
+                    }
+                    @case ('users') {
+                      <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z"/></svg>
                     }
                     @case ('settings') {
                       <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd"/></svg>
@@ -72,6 +76,7 @@ interface NavItem {
 })
 export class SidebarComponent {
   @Input() isOpen = false;
+  readonly authService = inject(AuthService);
 
   readonly navItems: NavItem[] = [
     { label: 'Dashboard', route: '/dashboard', icon: 'dashboard' },
@@ -79,6 +84,11 @@ export class SidebarComponent {
     { label: 'Alerts', route: '/alerts', icon: 'alerts' },
     { label: 'Incidents', route: '/incidents', icon: 'incidents' },
     { label: 'Analytics', route: '/analytics', icon: 'analytics' },
+    { label: 'Team', route: '/settings/users', icon: 'users', adminOnly: true },
     { label: 'Settings', route: '/settings', icon: 'settings' }
   ];
+
+  get filteredNavItems(): NavItem[] {
+    return this.navItems.filter(item => !item.adminOnly || this.authService.isAdmin());
+  }
 }
