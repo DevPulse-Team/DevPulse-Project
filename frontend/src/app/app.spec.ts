@@ -7,6 +7,7 @@ import { ThemeService } from './core/services/theme.service';
 import { ToastService } from './core/services/toast.service';
 import { AuthService } from './core/services/auth.service';
 import { MonitorService } from './core/services/monitor.service';
+import { CheckService } from './core/services/check.service';
 import { StatusBadgeComponent } from './shared/components/status-badge/status-badge.component';
 
 describe('DevPulse Frontend Tests', () => {
@@ -256,6 +257,62 @@ describe('DevPulse Frontend Tests', () => {
       const resumeReq = httpTesting.expectOne('/api/v1/monitors/m-1/resume');
       expect(resumeReq.request.method).toBe('POST');
       resumeReq.flush({ id: 'm-1', enabled: true, name: 'Test API' });
+    });
+  });
+
+  describe('Phase 5 - History & Metrics', () => {
+    let checkService: CheckService;
+    let httpTesting: HttpTestingController;
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          CheckService
+        ]
+      }).compileComponents();
+
+      checkService = TestBed.inject(CheckService);
+      httpTesting = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => {
+      httpTesting.verify();
+    });
+
+    it('should query check history for a monitor with status filter and pagination', () => {
+      checkService.getChecks('m-1', { status: 'UP', page: 0, size: 20 }).subscribe(res => {
+        expect(res.content.length).toBe(1);
+        expect(res.content[0].id).toBe(101);
+        expect(res.content[0].status).toBe('UP');
+        expect(res.content[0].latencyMs).toBe(135);
+      });
+
+      const req = httpTesting.expectOne(r =>
+        r.url === '/api/v1/monitors/m-1/checks' &&
+        r.params.get('status') === 'UP' &&
+        r.params.get('page') === '0'
+      );
+      expect(req.request.method).toBe('GET');
+      req.flush({
+        content: [
+          {
+            id: 101,
+            checkedAt: new Date().toISOString(),
+            status: 'UP',
+            httpStatus: 200,
+            latencyMs: 135,
+            errorType: null,
+            errorMessage: null,
+            redirectCount: 0
+          }
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1
+      });
     });
   });
 });

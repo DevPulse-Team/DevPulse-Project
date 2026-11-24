@@ -1,9 +1,12 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MonitorService } from '../../../core/services/monitor.service';
+import { CheckService } from '../../../core/services/check.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { Monitor } from '../../../core/models/monitor.model';
+import { CheckResult, CheckStatus } from '../../../core/models/check.model';
 import { StatusBadgeComponent } from '../../../shared/components/status-badge/status-badge.component';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
 
@@ -12,7 +15,7 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
 @Component({
   selector: 'app-monitor-details',
   standalone: true,
-  imports: [CommonModule, RouterLink, StatusBadgeComponent, ModalComponent],
+  imports: [CommonModule, FormsModule, RouterLink, StatusBadgeComponent, ModalComponent],
   template: `
     @if (loading()) {
       <div class="p-12 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
@@ -71,7 +74,7 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
           <ul class="flex flex-wrap -mb-px text-sm font-medium text-center text-gray-500 dark:text-gray-400">
             <li class="me-2">
               <button
-                (click)="activeTab.set('overview')"
+                (click)="switchTab('overview')"
                 [class.text-primary-600]="activeTab() === 'overview'"
                 [class.border-primary-600]="activeTab() === 'overview'"
                 [class.dark:text-primary-500]="activeTab() === 'overview'"
@@ -83,7 +86,7 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
             </li>
             <li class="me-2">
               <button
-                (click)="activeTab.set('history')"
+                (click)="switchTab('history')"
                 [class.text-primary-600]="activeTab() === 'history'"
                 [class.border-primary-600]="activeTab() === 'history'"
                 [class.dark:text-primary-500]="activeTab() === 'history'"
@@ -95,7 +98,7 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
             </li>
             <li class="me-2">
               <button
-                (click)="activeTab.set('alert-rules')"
+                (click)="switchTab('alert-rules')"
                 [class.text-primary-600]="activeTab() === 'alert-rules'"
                 [class.border-primary-600]="activeTab() === 'alert-rules'"
                 [class.dark:text-primary-500]="activeTab() === 'alert-rules'"
@@ -107,7 +110,7 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
             </li>
             <li class="me-2">
               <button
-                (click)="activeTab.set('incidents')"
+                (click)="switchTab('incidents')"
                 [class.text-primary-600]="activeTab() === 'incidents'"
                 [class.border-primary-600]="activeTab() === 'incidents'"
                 [class.dark:text-primary-500]="activeTab() === 'incidents'"
@@ -187,14 +190,111 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
           }
 
           @case ('history') {
-            <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-              <div class="w-12 h-12 mx-auto mb-3 text-gray-400">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            <!-- Check History Tab -->
+            <div class="space-y-4">
+              <!-- Filter Controls -->
+              <div class="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
+                <div class="flex items-center gap-3">
+                  <label class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</label>
+                  <select
+                    [(ngModel)]="historyStatusFilter"
+                    (ngModelChange)="onHistoryFilterChange()"
+                    class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="UP">UP</option>
+                    <option value="DEGRADED">DEGRADED</option>
+                    <option value="DOWN">DOWN</option>
+                  </select>
+                </div>
+
+                <button
+                  (click)="loadChecks()"
+                  type="button"
+                  class="px-3 py-2 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 flex items-center gap-1.5"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                  Refresh
+                </button>
               </div>
-              <h3 class="text-base font-semibold text-gray-900 dark:text-white">Check History</h3>
-              <p class="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
-                Individual check results and latency graphs will be recorded once the automatic verification engine (Phase 4) runs.
-              </p>
+
+              <!-- History Data Table -->
+              @if (historyLoading()) {
+                <div class="p-8 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
+                  <div class="inline-block animate-spin w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full mb-2"></div>
+                  <div>Loading verification history...</div>
+                </div>
+              } @else if (checks().length === 0) {
+                <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
+                  <div class="w-12 h-12 mx-auto mb-3 text-gray-400">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                  </div>
+                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">No check results recorded</h3>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
+                    The automatic verification engine will record results as checks are scheduled and executed.
+                  </p>
+                </div>
+              } @else {
+                <div class="overflow-x-auto bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
+                  <table class="w-full text-sm text-left text-gray-500 dark:text-gray-400">
+                    <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700/50 dark:text-gray-300 border-b border-gray-200 dark:border-gray-700">
+                      <tr>
+                        <th scope="col" class="px-6 py-3">Checked At</th>
+                        <th scope="col" class="px-6 py-3">Status</th>
+                        <th scope="col" class="px-6 py-3">HTTP Code</th>
+                        <th scope="col" class="px-6 py-3">Latency</th>
+                        <th scope="col" class="px-6 py-3">Details / Error</th>
+                        <th scope="col" class="px-6 py-3">Hops</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                      @for (c of checks(); track c.id) {
+                        <tr class="hover:bg-gray-50 dark:hover:bg-gray-750">
+                          <td class="px-6 py-3.5 whitespace-nowrap text-xs text-gray-700 dark:text-gray-300">
+                            {{ c.checkedAt | date:'medium' }}
+                          </td>
+                          <td class="px-6 py-3.5 whitespace-nowrap">
+                            <app-status-badge [status]="c.status"></app-status-badge>
+                          </td>
+                          <td class="px-6 py-3.5 whitespace-nowrap font-mono font-medium">
+                            {{ c.httpStatus !== null ? c.httpStatus : '—' }}
+                          </td>
+                          <td class="px-6 py-3.5 whitespace-nowrap font-mono">
+                            {{ c.latencyMs !== null ? c.latencyMs + ' ms' : '—' }}
+                          </td>
+                          <td class="px-6 py-3.5 text-xs text-gray-500 dark:text-gray-400">
+                            {{ c.errorMessage || 'OK' }}
+                          </td>
+                          <td class="px-6 py-3.5 whitespace-nowrap text-xs text-gray-400">
+                            {{ c.redirectCount }}
+                          </td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+
+                <!-- Pagination controls -->
+                <div class="flex items-center justify-between px-2 text-xs text-gray-500 dark:text-gray-400">
+                  <div>Page {{ historyPage() + 1 }} of {{ totalHistoryPages() || 1 }}</div>
+                  <div class="flex gap-2">
+                    <button
+                      [disabled]="historyPage() === 0"
+                      (click)="onPageChange(historyPage() - 1)"
+                      class="px-3 py-1.5 bg-white border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-40 dark:bg-gray-800 dark:border-gray-700"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      [disabled]="historyPage() + 1 >= totalHistoryPages()"
+                      (click)="onPageChange(historyPage() + 1)"
+                      class="px-3 py-1.5 bg-white border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-40 dark:bg-gray-800 dark:border-gray-700"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              }
             </div>
           }
 
@@ -258,6 +358,7 @@ type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
 })
 export class MonitorDetailsComponent implements OnInit {
   private monitorService = inject(MonitorService);
+  private checkService = inject(CheckService);
   private toastService = inject(ToastService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -266,6 +367,13 @@ export class MonitorDetailsComponent implements OnInit {
   readonly loading = signal<boolean>(true);
   readonly activeTab = signal<DetailsTab>('overview');
   readonly isDeleteModalOpen = signal<boolean>(false);
+
+  // History tab state
+  readonly checks = signal<CheckResult[]>([]);
+  readonly historyLoading = signal<boolean>(false);
+  readonly historyPage = signal<number>(0);
+  readonly totalHistoryPages = signal<number>(0);
+  historyStatusFilter: '' | CheckStatus = '';
 
   private monitorId!: string;
 
@@ -291,6 +399,41 @@ export class MonitorDetailsComponent implements OnInit {
         this.router.navigate(['/monitors']);
       }
     });
+  }
+
+  switchTab(tab: DetailsTab): void {
+    this.activeTab.set(tab);
+    if (tab === 'history') {
+      this.loadChecks();
+    }
+  }
+
+  loadChecks(): void {
+    this.historyLoading.set(true);
+    this.checkService.getChecks(this.monitorId, {
+      status: this.historyStatusFilter ? this.historyStatusFilter : undefined,
+      page: this.historyPage(),
+      size: 20
+    }).subscribe({
+      next: res => {
+        this.checks.set(res.content);
+        this.totalHistoryPages.set(res.totalPages);
+        this.historyLoading.set(false);
+      },
+      error: () => {
+        this.historyLoading.set(false);
+      }
+    });
+  }
+
+  onHistoryFilterChange(): void {
+    this.historyPage.set(0);
+    this.loadChecks();
+  }
+
+  onPageChange(page: number): void {
+    this.historyPage.set(page);
+    this.loadChecks();
   }
 
   togglePause(): void {

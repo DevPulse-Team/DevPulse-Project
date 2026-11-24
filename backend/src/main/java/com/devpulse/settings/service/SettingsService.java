@@ -156,6 +156,18 @@ public class SettingsService {
         return getIntSetting("monitoring.min_interval_seconds", 30);
     }
 
+    public int getSystemMinIntervalSeconds() {
+        return getSystemMinimumIntervalSeconds();
+    }
+
+    public int getRetentionCheckResultsDays() {
+        return getIntSetting("retention.check_results_days", 30);
+    }
+
+    public int getRetentionAggregatesDays() {
+        return getIntSetting("retention.aggregates_days", 365);
+    }
+
     private UserSettings createDefaultSettingsForUser(UUID userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "User not found"));
