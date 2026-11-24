@@ -13,6 +13,8 @@ import { CommonModule } from '@angular/common';
 
       @if (isOpen) {
         <div
+          role="menu"
+          aria-orientation="vertical"
           class="origin-top-right absolute right-0 mt-2 w-48 rounded-md shadow-lg bg-white dark:bg-gray-700 ring-1 ring-black ring-opacity-5 z-50 focus:outline-none divide-y divide-gray-100 dark:divide-gray-600"
           (click)="onMenuClick()"
         >

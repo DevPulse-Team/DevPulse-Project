@@ -28,5 +28,22 @@ public class ArchitectureTest {
                     .orShould().haveSimpleNameEndingWith("Queue")
                     .orShould().haveSimpleNameEndingWith("Writer")
                     .orShould().haveSimpleNameEndingWith("Job")
+                    .orShould().haveSimpleNameEndingWith("Evaluator")
+                    .orShould().haveSimpleNameEndingWith("Policy")
+                    .orShould().haveSimpleNameEndingWith("Validator")
+                    .allowEmptyShould(true);
+
+    @ArchTest
+    public static final ArchRule controllers_should_reside_in_controller_package =
+            classes().that().areAnnotatedWith(RestController.class)
+                    .should().resideInAPackage("..controller..")
+                    .because("Controllers must reside in a controller package")
+                    .allowEmptyShould(true);
+
+    @ArchTest
+    public static final ArchRule repositories_should_reside_in_repository_package =
+            classes().that().areAnnotatedWith(Repository.class)
+                    .should().resideInAPackage("..repository..")
+                    .because("Repositories must reside in a repository package")
                     .allowEmptyShould(true);
 }

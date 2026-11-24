@@ -12,6 +12,9 @@ import { CommonModule } from '@angular/common';
         (click)="onBackdropClick($event)"
       >
         <div
+          role="dialog"
+          aria-modal="true"
+          [attr.aria-label]="title"
           class="relative w-full max-w-lg bg-white rounded-lg shadow-xl dark:bg-gray-800 transition-all transform"
           (click)="$event.stopPropagation()"
         >

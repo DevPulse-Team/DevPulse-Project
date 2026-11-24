@@ -15,6 +15,8 @@ import { NotificationService } from './core/services/notification.service';
 import { RealtimeService } from './core/services/realtime.service';
 import { AnalyticsComponent } from './features/analytics/analytics.component';
 import { StatusBadgeComponent } from './shared/components/status-badge/status-badge.component';
+import { ModalComponent } from './shared/components/modal/modal.component';
+import { DropdownComponent } from './shared/components/dropdown/dropdown.component';
 
 describe('DevPulse Frontend Tests', () => {
   describe('Phase 1 - App Shell & Foundation', () => {
@@ -712,6 +714,40 @@ describe('DevPulse Frontend Tests', () => {
       slowestReq.flush([
         { monitorId: 'mon-slow', name: 'Payment Gateway', p95Ms: 450, avgMs: 310, checksCount: 288 }
       ]);
+    });
+  });
+
+  describe('Phase 10 - Hardening & Quality Gates', () => {
+    it('should configure ModalComponent with proper ARIA dialog attributes', () => {
+      const fixture = TestBed.createComponent(ModalComponent);
+      fixture.componentRef.setInput('isOpen', true);
+      fixture.componentRef.setInput('title', 'Confirm Deletion');
+      fixture.detectChanges();
+
+      const modalElement = fixture.nativeElement.querySelector('[role="dialog"]');
+      expect(modalElement).toBeTruthy();
+      expect(modalElement.getAttribute('aria-modal')).toBe('true');
+      expect(modalElement.getAttribute('aria-label')).toBe('Confirm Deletion');
+    });
+
+    it('should configure DropdownComponent with ARIA menu attributes', () => {
+      const fixture = TestBed.createComponent(DropdownComponent);
+      fixture.componentInstance.isOpen = true;
+      fixture.detectChanges();
+
+      const menuElement = fixture.nativeElement.querySelector('[role="menu"]');
+      expect(menuElement).toBeTruthy();
+      expect(menuElement.getAttribute('aria-orientation')).toBe('vertical');
+    });
+
+    it('should preserve accessible high-contrast status colors and labels', () => {
+      const fixture = TestBed.createComponent(StatusBadgeComponent);
+      fixture.componentRef.setInput('status', 'DOWN');
+      fixture.detectChanges();
+
+      const badge = fixture.nativeElement.querySelector('span');
+      expect(badge.textContent.trim()).toBe('DOWN');
+      expect(badge.className).toContain('text-red-800');
     });
   });
 });
