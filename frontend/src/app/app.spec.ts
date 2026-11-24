@@ -625,4 +625,93 @@ describe('DevPulse Frontend Tests', () => {
       expect(notifs[0].payload.notificationId).toBe('n-1');
     });
   });
+
+  describe('Phase 9 - Analytical Depth & Percentiles', () => {
+    let analyticsService: AnalyticsService;
+    let httpTesting: HttpTestingController;
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        imports: [AnalyticsComponent],
+        providers: [
+          provideRouter([]),
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          AnalyticsService,
+          MonitorService,
+          RealtimeService,
+          ToastService
+        ]
+      }).compileComponents();
+
+      analyticsService = TestBed.inject(AnalyticsService);
+      httpTesting = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => {
+      httpTesting.verify();
+    });
+
+    it('should create AnalyticsComponent', () => {
+      const fixture = TestBed.createComponent(AnalyticsComponent);
+      const component = fixture.componentInstance;
+      expect(component).toBeTruthy();
+      expect(component.selectedRange).toBe('24h');
+      expect(component.selectedMonitorId).toBe('');
+    });
+
+    it('should fetch analytics summary with P50/P95/P99 percentiles', () => {
+      analyticsService.getSummary('24h').subscribe(summary => {
+        expect(summary.totalMonitors).toBe(4);
+        expect(summary.globalUptimePct).toBe(99.8);
+        expect(summary.p50LatencyMs).toBe(45);
+        expect(summary.p95LatencyMs).toBe(120);
+        expect(summary.p99LatencyMs).toBe(250);
+        expect(summary.errorRatePct).toBe(0.2);
+      });
+
+      const req = httpTesting.expectOne('/api/v1/analytics/summary?range=24h');
+      expect(req.request.method).toBe('GET');
+      req.flush({
+        totalMonitors: 4,
+        up: 4,
+        down: 0,
+        degraded: 0,
+        unknown: 0,
+        globalUptimePct: 99.8,
+        activeIncidents: 0,
+        checksCount: 1440,
+        avgLatencyMs: 52,
+        p50LatencyMs: 45,
+        p95LatencyMs: 120,
+        p99LatencyMs: 250,
+        errorRatePct: 0.2
+      });
+    });
+
+    it('should fetch percentile latency distribution series and slowest endpoints', () => {
+      analyticsService.getLatency('7d', 'mon-1').subscribe(points => {
+        expect(points.length).toBe(1);
+        expect(points[0].p95Ms).toBe(135);
+      });
+
+      const latencyReq = httpTesting.expectOne('/api/v1/analytics/latency?range=7d&monitorId=mon-1');
+      expect(latencyReq.request.method).toBe('GET');
+      latencyReq.flush([
+        { bucketStart: '2026-11-24T12:00:00Z', avgMs: 60, p50Ms: 50, p95Ms: 135, p99Ms: 210, maxMs: 350 }
+      ]);
+
+      analyticsService.getSlowestMonitors('24h', 5).subscribe(slow => {
+        expect(slow.length).toBe(1);
+        expect(slow[0].name).toBe('Payment Gateway');
+        expect(slow[0].p95Ms).toBe(450);
+      });
+
+      const slowestReq = httpTesting.expectOne('/api/v1/analytics/slowest-monitors?range=24h&limit=5');
+      expect(slowestReq.request.method).toBe('GET');
+      slowestReq.flush([
+        { monitorId: 'mon-slow', name: 'Payment Gateway', p95Ms: 450, avgMs: 310, checksCount: 288 }
+      ]);
+    });
+  });
 });

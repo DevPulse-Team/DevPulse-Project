@@ -14,24 +14,25 @@ Last Updated: 2026-11-24
 | **Phase 6** | Angular Dashboard | **DONE** | Backend Analytics module (`AnalyticsService`, `AnalyticsController`, DTOs for summary, availability, latency, error-rate, slowest-monitors), time-range parsing (`1h`, `24h`, `7d`, `30d`), multi-tenant scoping. Frontend `analytics.model.ts`, `AnalyticsService`, `DashboardComponent` (KPI cards: total monitors with status breakdown, availability percentage, average/p95 latency, active incidents; theme-reactive ECharts availability and latency distribution; monitors status breakdown table; genuine empty states; route lazy-loading with 327.27 kB initial bundle). 12/12 frontend tests passing. |
 | **Phase 7** | Alerts, Incidents, Recommendations & Notifications | **DONE** | Migrations V5–V7, alert rules engine, deduplication, cooldown, incident state machine, incident timeline, recommendations catalogue, in-app notification feed & count, automatic recovery resolution. Angular Alerts (Active/History), Incidents (inspect, timeline, recommendations, similar incidents), Notifications page & navbar bell, Monitor details rules/incidents tabs. 16/16 frontend unit tests passing, production build 333 kB. |
 | **Phase 8** | Real Time with WebSocket / STOMP | **DONE** | Private per-user STOMP queues (`/queue/monitors`, `/queue/alerts`, `/queue/incidents`, `/queue/notifications`), CONNECT Bearer auth interceptor, SUBSCRIBE destination isolation, max 5 concurrent sessions enforcement, 30s session expiry reaper, 10s heartbeats, 64 KiB message size limit. Post-commit transaction delivery (`RealtimePublisher`). Angular `RealtimeService` (RxStomp, typed streams, exponential backoff, event deduplication, `resync$` stream), navbar live status indicator (Live/Reconnecting/Offline), live UI updates for Dashboard, Monitors, Alerts, Incidents, and Notifications. 19/19 tests passing, production build passing (364.4 kB initial bundle). |
-| **Phase 9** | Analytics | **IN PROGRESS (NEXT)** | Dedicated Analytics view with range selector (1h/24h/7d/30d), target filter, P50/P95/P99 latency distribution breakdown, uptime series, slowest endpoints ranking table. |
-| **Phase 10** | Security Hardening & Quality Gates | **PENDING** | Comprehensive authorization matrix, log masking verification, accessibility audit, full regression test suite. |
+| **Phase 9** | Analytics | **DONE** | Dedicated Analytics view with range selector (1h/24h/7d/30d), target monitor filter, summary KPI cards (Uptime %, Avg Latency, P50, P95, P99, Error Rate %), theme-reactive ECharts for P50/P95/P99 latency percentile distribution, availability series, error rate series, and ranked slowest endpoints table. 22/22 frontend unit tests passing, production build passing (364.6 kB initial, 13.1 kB lazy chunk). |
+| **Phase 10** | Security Hardening & Quality Gates | **IN PROGRESS (NEXT)** | Comprehensive authorization matrix, log masking verification, accessibility audit, full regression test suite. |
 | **Phase 11** | Dockerization & CI/CD | **PENDING** | Full Docker Compose validation, GitHub Actions CI workflow, Dependabot, production documentation. |
 
 ---
 
-## 2. Verified Evidence for Phase 8
-- **Backend STOMP Infrastructure & Security:**
-  - `WebSocketConfig`: Native `/ws` STOMP endpoint (no SockJS per §15), configured with allowed origins, 10s bidirectional heartbeats via `ThreadPoolTaskScheduler`, 64 KiB message size limit, session connection decorator.
-  - `StompChannelInterceptor`: Validates `Authorization: Bearer <token>` on CONNECT, verifies user enabled and token_version against database, limits max 5 concurrent WebSocket sessions per user, rejects all client `SEND` frames, enforces subscription destination whitelist (`/user/queue/**`).
-  - `WebSocketSessionTracker` & `SessionExpiryReaper`: Session registry with concurrent user limits; scheduled task every 30s closing sessions with expired tokens with status code 4002.
-  - `RealtimePublisher`: Safe event distribution to `/user/queue/**` with post-commit transaction synchronization (`TransactionSynchronizationManager`) and `devpulse.realtime.publish.failed` Micrometer counter.
-  - Domain Event Integration: `AlertEvaluator`, `AlertService`, `IncidentService`, `NotificationService`, and `RealtimeEventListener` wire into `RealtimePublisher` to dispatch `MONITOR_STATUS_CHANGED`, `METRIC_UPDATED`, `ALERT_CREATED`, `ALERT_UPDATED`, `INCIDENT_CREATED`, `INCIDENT_UPDATED`, `INCIDENT_RESOLVED`, `NOTIFICATION_CREATED`.
-  - Unit tests: `StompSecurityTest`, updated `AlertEvaluatorTest`, `AlertServiceTest`, `IncidentServiceTest`.
-- **Frontend Realtime Architecture:**
-  - `RealtimeService`: Built on `@stomp/rx-stomp` and `@stomp/stompjs`. Exposes `connectionState` signal (`CONNECTING | CONNECTED | RECONNECTING | DISCONNECTED`), typed streams per event type, exponential backoff with jitter (1s → 30s), token injection in `beforeConnect`, and 1000-element event deduplication by `eventId`.
-  - Reconnection & Resync: Emits `resync$` on reconnect; feature components automatically reload ground-truth data via REST.
-  - Offline Resilience: 60s soft refresh interval while disconnected; app functions via REST when WebSocket is blocked.
-  - `NavbarComponent`: Live connection status badge (Green = Live, Amber = Reconnecting, Gray = Offline) with real-time notification badge incrementing.
-  - Real-time updates wired in `DashboardComponent`, `MonitorListComponent`, `AlertsComponent`, `IncidentsComponent`, `NotificationsComponent`.
-  - Tests: 19/19 frontend tests passing in Vitest (`app.spec.ts`), production build successful.
+## 2. Verified Evidence for Phase 9
+- **Backend Analytics Engine (Verified):**
+  - `AnalyticsService` & `AnalyticsController`: `GET /api/v1/analytics/summary`, `GET /api/v1/analytics/availability`, `GET /api/v1/analytics/latency`, `GET /api/v1/analytics/error-rate`, `GET /api/v1/analytics/slowest-monitors`.
+  - Supports range filtering (`1h`, `24h`, `7d`, `30d`), monitor target scoping, and admin `scope=all`.
+  - Accurate P50, P95, P99 latency percentiles and error rate rollups.
+- **Frontend Analytics View:**
+  - `AnalyticsComponent` (`/analytics`):
+    - Controls: Range selector (1h, 24h, 7d, 30d) and monitor dropdown filter ("All Monitors" + user's monitors).
+    - KPI grid: Uptime %, Average Latency, P50 Latency, P95 Latency, P99 Latency, Error Rate %.
+    - Latency Percentiles Distribution Chart: ECharts multi-series line chart rendering P50 (Median), P95, and P99 percentiles over time.
+    - Availability Trend Chart: Area line chart with green gradient display.
+    - Error Rate Trend Chart: Line chart visualizing degradation windows.
+    - Slowest Endpoints Table: Ranked table showing Rank #, Endpoint name, P95 latency, average latency, sampled checks count, and link to monitor details.
+    - Responsive states: Spinner loading state, genuine empty states (when no checks exist), and dark/light mode theme support.
+    - Real-time connection: Wired to `RealtimeService.resync$` for automatic data refreshment.
+  - Tests: 22/22 frontend tests passing in Vitest (`app.spec.ts`), production build successful (`364.66 kB` initial, `13.12 kB` lazy chunk).
