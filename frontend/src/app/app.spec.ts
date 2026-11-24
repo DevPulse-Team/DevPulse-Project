@@ -13,6 +13,7 @@ import { AlertService } from './core/services/alert.service';
 import { IncidentService } from './core/services/incident.service';
 import { NotificationService } from './core/services/notification.service';
 import { RealtimeService } from './core/services/realtime.service';
+import { AnalyticsComponent } from './features/analytics/analytics.component';
 import { StatusBadgeComponent } from './shared/components/status-badge/status-badge.component';
 
 describe('DevPulse Frontend Tests', () => {
