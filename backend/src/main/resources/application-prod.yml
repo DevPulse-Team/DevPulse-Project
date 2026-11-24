@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+
+devpulse:
+  security:
+    ssrf:
+      allow-private-targets: false
+
+springdoc:
+  swagger-ui:
+    enabled: ${DEVPULSE_DOCS_ENABLED:false}
+  api-docs:
+    enabled: ${DEVPULSE_DOCS_ENABLED:false}

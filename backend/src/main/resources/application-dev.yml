@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/devpulse}
+    username: ${SPRING_DATASOURCE_USERNAME:devpulse}
+    password: ${SPRING_DATASOURCE_PASSWORD:devpulse_secure_password_dev}
+    driver-class-name: org.postgresql.Driver
+
+devpulse:
+  security:
+    ssrf:
+      allow-private-targets: true # Allowed only in dev/test for local demo targets

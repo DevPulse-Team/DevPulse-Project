@@ -1,0 +1,13 @@
+services:
+  backend:
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      DEVPULSE_ALLOW_PRIVATE_TARGETS: "true"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: devpulse-mailpit
+    restart: unless-stopped
+    ports:
+      - "8025:8025"
+      - "1025:1025"

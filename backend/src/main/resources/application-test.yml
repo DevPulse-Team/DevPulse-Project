@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/devpulse_test
+    username: devpulse
+    password: devpulse_secure_password_dev
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+devpulse:
+  monitoring:
+    enabled: false
+  security:
+    ssrf:
+      allow-private-targets: true
