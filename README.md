@@ -1,72 +1,74 @@
-# DevPulse — Intelligent API & Application Monitoring Platform
+# DevPulse
 
-DevPulse is a high-availability automated monitoring platform that observes HTTP/HTTPS applications and APIs from the outside. It tracks latency (P50/P95/P99), evaluates availability, detects outages with hysteresis, raises deduplicated alerts, drives structured incident workflows, provides actionable recommendations, and delivers live real-time updates via WebSocket/STOMP.
+DevPulse watches your HTTP/HTTPS endpoints from outside your network. It records availability, latency percentiles (P50/P95/P99) and error rate, raises deduplicated alerts, opens incidents with a timeline and suggested next steps, notifies you in the app and by email, and pushes live updates over WebSocket/STOMP.
 
-## Tech Stack
-- **Backend:** Java 21, Spring Boot 3.5.3, Spring Security, Spring Data JPA, PostgreSQL 16, Flyway, Apache HttpClient 5, STOMP/WebSocket, Micrometer, Springdoc OpenAPI.
-- **Frontend:** Angular 21, Standalone Components, Signals, Flowbite + Tailwind CSS v4, Apache ECharts, `@stomp/rx-stomp`, Vitest.
+- **Backend:** Java 21, Spring Boot 3.5, Spring Security (JWT + rotating refresh cookie), Spring Data JPA, PostgreSQL 16, Flyway, Apache HttpClient 5, STOMP, Micrometer, Springdoc OpenAPI.
+- **Frontend:** Angular 21 (standalone, Signals, OnPush), Tailwind CSS v4, Apache ECharts (tree-shaken), `@stomp/rx-stomp`, Vitest.
+- **Infrastructure:** Docker Compose (PostgreSQL, backend, nginx), Mailpit for development email, GitHub Actions, Dependabot.
 
-## Repository Architecture & Conformance
-- **Zero Mock Data:** Authentic backend-backed domain workflows, real PostgreSQL persistence, and graceful empty states.
-- **Private Multi-Tenancy:** Strict user isolation; cross-tenant resource queries return HTTP 404 (ResourceNotFoundException).
-- **In-Memory JWT Tokens:** Access tokens are kept strictly in-memory (never in `localStorage` or `sessionStorage`); refresh tokens rotate in secure HttpOnly cookies.
-- **SSRF Protection:** Built-in IPv4/IPv6 private/loopback/cloud-metadata CIDR validator with manual HTTP redirect hop verification.
-- **WebSocket / STOMP Real Time:** Native WebSocket (`/ws`) per-user private queues (`/queue/monitors`, `/queue/alerts`, `/queue/incidents`, `/queue/notifications`) with post-commit transaction synchronization and 60s soft refresh fallback.
+Design decisions are recorded in [docs/DECISIONS.md](docs/DECISIONS.md); current status and known gaps in [docs/PROGRESS.md](docs/PROGRESS.md).
 
----
+## Run with Docker Compose
 
-## Quick Start (Docker Compose)
-1. Clone the repository and navigate to the project directory:
-   ```bash
-   cd DevPulse
-   ```
-2. Copy the environment template:
-   ```bash
-   cp .env.example .env
-   ```
-3. Start the application stack:
-   ```bash
-   docker compose up --build -d
-   ```
-4. Access the applications:
-   - **Frontend SaaS UI:** [http://localhost](http://localhost)
-   - **Backend API Docs (Swagger UI):** [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
-   - **Actuator Health Endpoint:** [http://localhost:8080/actuator/health](http://localhost:8080/actuator/health)
-   - **Mailpit Web UI (Dev Mail):** [http://localhost:8025](http://localhost:8025)
-
-5. Default Bootstrap Credentials:
-   - **Email:** `admin@devpulse.io`
-   - **Password:** `AdminPassword123!`
-
----
-
-## Local Development Setup
-
-### Backend (Java 21 / Spring Boot)
-Requirements: Java 21+, Maven 3.9+, PostgreSQL 16
 ```bash
-cd backend
-mvn clean compile
-mvn test
-mvn spring-boot:run
+cp .env.example .env        # then replace every "change-me" value
+docker compose up -d --build
 ```
 
-### Frontend (Angular 21 / Tailwind CSS)
-Requirements: Node.js 22+, npm 10+
+| What | Where |
+|---|---|
+| App | http://localhost |
+| API through nginx | http://localhost/api/v1 |
+| Swagger UI (dev profile) | http://localhost:8080/swagger-ui.html |
+| Mailpit (dev) | http://localhost:8025 |
+
+Sign in with `DEVPULSE_ADMIN_EMAIL` / `DEVPULSE_ADMIN_PASSWORD` from your `.env`. The administrator is created only when the database has no users; everyone else joins by invitation (Settings → Users and roles).
+
+`docker compose up` also applies `docker-compose.override.yml` (development: dev profile, PostgreSQL on 127.0.0.1:5432, backend on 127.0.0.1:8080, Mailpit). For a production-shaped stack where only nginx is published:
+
+```bash
+docker compose -f docker-compose.yml up -d --build
+```
+
+The prod profile refuses to start without `DEVPULSE_JWT_SECRET` (32+ bytes), without bootstrap credentials on an empty database, or with private SSRF targets enabled. Actuator health and Prometheus metrics are on the management port 8081, which is never published.
+
+## Local development
+
+Requirements: JDK 21, Maven 3.9+, PostgreSQL 16, Node.js 22+.
+
+Create the database once:
+
+```sql
+-- The dev and test profiles default to this local-only password; override with SPRING_DATASOURCE_PASSWORD.
+CREATE ROLE devpulse LOGIN PASSWORD 'devpulse_secure_password_dev';
+CREATE DATABASE devpulse OWNER devpulse;
+CREATE DATABASE devpulse_test OWNER devpulse;  -- used by the test suite
+```
+
+Backend (reads the same variables as Compose; in a POSIX shell `set -a; . ../.env; set +a` loads them):
+
+```bash
+cd backend
+mvn -B verify                                       # 104 tests
+mvn spring-boot:run -Dspring-boot.run.profiles=dev  # http://localhost:8080
+```
+
+In the dev profile, a missing `DEVPULSE_JWT_SECRET` falls back to a random key that changes on every restart, and missing admin variables skip the bootstrap with a warning. Set `DEVPULSE_ALLOW_PRIVATE_TARGETS=true` to monitor services on your own network.
+
+Frontend:
+
 ```bash
 cd frontend
 npm ci
-npx ng test --watch=false
-npm run build
-npm start
+npm start                       # http://localhost:4200, proxies /api and /ws to :8080
+npx ng test --watch=false       # 28 tests
+npm run build                   # production build in dist/frontend/browser
 ```
-The frontend dev server runs at [http://localhost:4200](http://localhost:4200) proxying `/api` and `/ws` to `localhost:8080`.
 
----
+## Continuous integration
 
-## Continuous Integration & Quality Gates
-- **GitHub Actions (`.github/workflows/ci.yml`):**
-  - **Backend Pipeline:** JDK 21 build, Flyway migrations against PostgreSQL service container, Testcontainers test suite.
-  - **Frontend Pipeline:** Node 22 build, unit test execution in headless Vitest (`25/25` passing), and production AOT compilation.
-  - **Docker Smoke Check:** `docker compose build`, container startup, and `/actuator/health` probe.
-- **Dependabot (`.github/dependabot.yml`):** Automated weekly dependency audit across Maven, npm, Docker, and GitHub Actions.
+`.github/workflows/ci.yml` runs three jobs:
+
+1. **backend:** `mvn -B verify` against a PostgreSQL service container.
+2. **frontend:** `npm ci`, unit tests, production build, and a report-only `npm audit`.
+3. **docker:** builds the production-shaped stack, waits for every healthcheck (`--wait`), then checks through nginx that the app loads, the API answers 401 without a token, and the CSP header is present.

@@ -43,5 +43,8 @@ public record UpdateMonitorRequest(
         @NotNull(message = "Latency threshold is required")
         @Min(value = 100, message = "Latency threshold must be at least 100 ms")
         @Max(value = 60000, message = "Latency threshold cannot exceed 60000 ms")
-        Integer latencyThresholdMs
+        Integer latencyThresholdMs,
+
+        @NotNull(message = "Version is required (re-load the monitor before editing)")
+        Long version
 ) {}

@@ -19,8 +19,8 @@ import java.util.UUID;
 public interface CheckResultRepository extends JpaRepository<CheckResult, Long> {
 
     @Query("SELECT c FROM CheckResult c WHERE c.monitor = :monitor " +
-           "AND (:from IS NULL OR c.checkedAt >= :from) " +
-           "AND (:to IS NULL OR c.checkedAt <= :to) " +
+           "AND (cast(:from as timestamp) IS NULL OR c.checkedAt >= :from) " +
+           "AND (cast(:to as timestamp) IS NULL OR c.checkedAt <= :to) " +
            "AND (:status IS NULL OR c.status = :status)")
     Page<CheckResult> findByMonitor(
             @Param("monitor") Monitor monitor,
@@ -32,6 +32,11 @@ public interface CheckResultRepository extends JpaRepository<CheckResult, Long> 
 
     @Query("SELECT c FROM CheckResult c WHERE c.monitor.id = :monitorId AND c.checkedAt >= :since ORDER BY c.checkedAt ASC")
     List<CheckResult> findRecentChecks(@Param("monitorId") UUID monitorId, @Param("since") Instant since);
+
+    /** Per monitor: [monitorId, totalChecks, checksNotDown] since the given instant. */
+    @Query("SELECT c.monitor.id, COUNT(c), SUM(CASE WHEN c.status <> com.devpulse.check.model.CheckStatus.DOWN THEN 1 ELSE 0 END) " +
+           "FROM CheckResult c WHERE c.monitor.id IN :monitorIds AND c.checkedAt >= :since GROUP BY c.monitor.id")
+    List<Object[]> countChecksByMonitorSince(@Param("monitorIds") java.util.Collection<UUID> monitorIds, @Param("since") Instant since);
 
     @Modifying
     @Query("DELETE FROM CheckResult c WHERE c.checkedAt < :cutoff")

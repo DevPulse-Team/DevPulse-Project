@@ -14,7 +14,6 @@ public record CreateMonitorRequest(
         @SafeUrl
         String url,
 
-        @NotNull(message = "HTTP method is required")
         HttpMethod httpMethod,
 
         @Pattern(regexp = "^\\d{3}(-\\d{3})?(,\\d{3}(-\\d{3})?)*$", message = "Expected status codes must be a comma-separated list of 3-digit codes or ranges")

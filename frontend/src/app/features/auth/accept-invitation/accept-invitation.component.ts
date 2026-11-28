@@ -1,178 +1,130 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { InvitationInfo } from '../../../core/models/auth.model';
+import { toAppError } from '../../../core/models/problem.model';
+
+function passwordsMatch(group: AbstractControl): ValidationErrors | null {
+  return group.get('password')?.value === group.get('confirmPassword')?.value ? null : { mismatch: true };
+}
 
 @Component({
   selector: 'app-accept-invitation',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [DatePipe, ReactiveFormsModule, RouterLink],
   template: `
-    <div class="min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      <div class="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        <div class="inline-flex w-12 h-12 rounded-xl bg-primary-600 items-center justify-center text-white font-bold text-2xl shadow-md mb-3">
-          D
+    <main class="flex min-h-screen items-center justify-center px-5 py-12">
+      <div class="w-full max-w-[24rem]">
+        <div class="mb-8 flex items-center gap-2.5">
+          <svg class="h-8 w-8" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" class="fill-primary-600 dark:fill-primary-500"/>
+            <path d="M5 17h6l2.5-6 4 11 3-8 1.5 3H27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="text-lg font-semibold text-gray-900 dark:text-white" style="letter-spacing:-0.02em">DevPulse</span>
         </div>
-        <h2 class="text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight">
-          Dev<span class="text-primary-600 dark:text-primary-500">Pulse</span>
-        </h2>
-        <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
-          Accept your team invitation and complete account setup
-        </p>
-      </div>
 
-      <div class="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div class="bg-white dark:bg-gray-800 py-8 px-4 shadow sm:rounded-lg sm:px-10 border border-gray-200 dark:border-gray-700">
-          @if (isVerifying()) {
-            <div class="text-center py-8 text-gray-500 dark:text-gray-400">
-              <span class="inline-block animate-spin mr-2 text-xl">&#9696;</span> Verifying invitation token...
+        @if (verifying()) {
+          <div class="space-y-3" aria-busy="true"><div class="skeleton h-7 w-48"></div><div class="skeleton h-4 w-64"></div></div>
+        } @else if (tokenError()) {
+          <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">This invitation can't be used</h1>
+          <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ tokenError() }}</p>
+          <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">Ask your administrator for a new link.</p>
+          <a routerLink="/login" class="btn btn-secondary mt-6">Go to sign in</a>
+        } @else if (info(); as inv) {
+          <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">Create your account</h1>
+          <p class="mt-1.5 text-sm text-gray-600 dark:text-gray-300">
+            You were invited as {{ inv.role === 'ADMIN' ? 'an administrator' : 'a member' }} with <span class="font-medium text-gray-900 dark:text-white">{{ inv.email }}</span>.
+            The link expires {{ inv.expiresAt | date: 'MMM d, HH:mm' }}.
+          </p>
+
+          @if (formError()) {
+            <div class="mt-6 flex gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200" role="alert">
+              <span class="signal-dot mt-1.5 bg-red-500" aria-hidden="true"></span>{{ formError() }}
             </div>
-          } @else if (tokenError()) {
-            <div class="p-4 text-sm text-red-800 rounded-lg bg-red-50 dark:bg-gray-700 dark:text-red-400 border border-red-200 dark:border-red-800 text-center">
-              <p class="font-semibold mb-1">Invalid or Expired Invitation</p>
-              <p>{{ tokenError() }}</p>
-              <a routerLink="/login" class="mt-4 inline-block font-medium text-primary-600 dark:text-primary-400 hover:underline">
-                Return to Login
-              </a>
-            </div>
-          } @else if (invitationInfo()) {
-            <!-- Invitation Details -->
-            <div class="mb-6 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border border-gray-200 dark:border-gray-600 text-sm">
-              <div class="text-gray-500 dark:text-gray-400">Invited Email:</div>
-              <div class="font-semibold text-gray-900 dark:text-white mb-2">{{ invitationInfo()?.email }}</div>
-              <div class="text-gray-500 dark:text-gray-400">Assigned Role:</div>
-              <div class="font-semibold text-primary-600 dark:text-primary-400">{{ invitationInfo()?.role }}</div>
-            </div>
-
-            @if (formError()) {
-              <div class="mb-4 p-4 text-sm text-red-800 rounded-lg bg-red-50 dark:bg-gray-700 dark:text-red-400">
-                {{ formError() }}
-              </div>
-            }
-
-            <form [formGroup]="registerForm" (ngSubmit)="onSubmit()" class="space-y-5">
-              <div>
-                <label for="displayName" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Full Name / Display Name</label>
-                <input
-                  id="displayName"
-                  type="text"
-                  formControlName="displayName"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white"
-                  placeholder="Alex Doe"
-                />
-              </div>
-
-              <div>
-                <label for="password" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Create Password</label>
-                <input
-                  id="password"
-                  type="password"
-                  formControlName="password"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white"
-                  placeholder="Min 12 chars, letters + digits"
-                />
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  Minimum 12 characters, at least one letter and one digit.
-                </p>
-              </div>
-
-              <div>
-                <label for="confirmPassword" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Confirm Password</label>
-                <input
-                  id="confirmPassword"
-                  type="password"
-                  formControlName="confirmPassword"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white"
-                />
-              </div>
-
-              <button
-                type="submit"
-                [disabled]="registerForm.invalid || isSubmitting()"
-                class="w-full py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-4 focus:ring-primary-300 disabled:opacity-50"
-              >
-                @if (isSubmitting()) {
-                  <span class="inline-block animate-spin mr-2">&#9696;</span> Activating account...
-                } @else {
-                  Activate Account
-                }
-              </button>
-            </form>
           }
-        </div>
+
+          <form [formGroup]="form" (ngSubmit)="onSubmit()" class="mt-6 space-y-4" novalidate>
+            <div>
+              <label for="displayName" class="field-label">Your name</label>
+              <input id="displayName" class="input" formControlName="displayName" autocomplete="name" maxlength="100" />
+              @if (form.controls.displayName.invalid && form.controls.displayName.touched) { <p class="field-error">Enter a name of up to 100 characters.</p> }
+            </div>
+            <div>
+              <label for="password" class="field-label">Password</label>
+              <input id="password" type="password" class="input" formControlName="password" autocomplete="new-password" aria-describedby="pw-hint" />
+              <p id="pw-hint" class="field-hint" [class.text-red-600!]="form.controls.password.invalid && form.controls.password.touched">At least 12 characters, with a letter and a digit.</p>
+            </div>
+            <div>
+              <label for="confirmPassword" class="field-label">Confirm password</label>
+              <input id="confirmPassword" type="password" class="input" formControlName="confirmPassword" autocomplete="new-password" />
+              @if (form.hasError('mismatch') && form.controls.confirmPassword.touched) { <p class="field-error">The two passwords don't match.</p> }
+            </div>
+            <button type="submit" class="btn btn-primary h-10 w-full" [disabled]="submitting()">{{ submitting() ? 'Creating account…' : 'Create account' }}</button>
+          </form>
+        }
       </div>
-    </div>
+    </main>
   `
 })
 export class AcceptInvitationComponent implements OnInit {
-  private route = inject(ActivatedRoute);
-  private router = inject(Router);
-  private fb = inject(FormBuilder);
-  private authService = inject(AuthService);
-  private toastService = inject(ToastService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly authService = inject(AuthService);
+  private readonly toastService = inject(ToastService);
 
-  readonly isVerifying = signal(true);
-  readonly isSubmitting = signal(false);
+  readonly verifying = signal(true);
+  readonly submitting = signal(false);
   readonly tokenError = signal<string | null>(null);
   readonly formError = signal<string | null>(null);
-  readonly invitationInfo = signal<InvitationInfo | null>(null);
+  readonly info = signal<InvitationInfo | null>(null);
+  private token = '';
 
-  private rawToken: string = '';
-
-  readonly registerForm = this.fb.group({
-    displayName: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(100)]],
-    password: ['', [Validators.required, Validators.minLength(12), Validators.pattern(/^(?=.*[A-Za-z])(?=.*\d).+$/)]],
-    confirmPassword: ['', [Validators.required]]
-  });
+  readonly form = new FormGroup({
+    displayName: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.maxLength(100)] }),
+    password: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.minLength(12), Validators.pattern(/^(?=.*[A-Za-z])(?=.*\d).+$/)] }),
+    confirmPassword: new FormControl('', { nonNullable: true, validators: [Validators.required] })
+  }, { validators: [passwordsMatch] });
 
   ngOnInit(): void {
-    const token = this.route.snapshot.queryParams['token'];
+    const token = this.route.snapshot.queryParamMap.get('token');
     if (!token) {
-      this.isVerifying.set(false);
-      this.tokenError.set('No invitation token provided in URL.');
+      this.verifying.set(false);
+      this.tokenError.set('The link is missing its invitation code.');
       return;
     }
-    this.rawToken = token;
+    this.token = token;
     this.authService.getInvitationInfo(token).subscribe({
-      next: (info) => {
-        this.invitationInfo.set(info);
-        this.isVerifying.set(false);
+      next: info => {
+        this.info.set(info);
+        this.verifying.set(false);
       },
-      error: (err) => {
-        this.isVerifying.set(false);
-        this.tokenError.set(err?.error?.detail || 'This invitation link is invalid or has expired.');
+      error: err => {
+        this.verifying.set(false);
+        const e = toAppError(err);
+        this.tokenError.set(e.status === 410 ? 'It has expired or was already used.' : 'It is not valid.');
       }
     });
   }
 
   onSubmit(): void {
-    if (this.registerForm.invalid) return;
-
-    const { displayName, password, confirmPassword } = this.registerForm.getRawValue();
-    if (password !== confirmPassword) {
-      this.formError.set('Passwords do not match');
-      return;
-    }
-
-    this.isSubmitting.set(true);
+    this.form.markAllAsTouched();
+    if (this.form.invalid) return;
+    this.submitting.set(true);
     this.formError.set(null);
-
-    this.authService.register({
-      token: this.rawToken,
-      displayName: displayName!,
-      password: password!
-    }).subscribe({
+    const { displayName, password } = this.form.getRawValue();
+    this.authService.register({ token: this.token, displayName: displayName.trim(), password }).subscribe({
       next: () => {
-        this.isSubmitting.set(false);
-        this.toastService.success('Account created successfully! Please sign in.');
+        this.toastService.success('Account created. Sign in with your email and new password.');
         this.router.navigate(['/login']);
       },
-      error: (err) => {
-        this.isSubmitting.set(false);
-        this.formError.set(err?.error?.detail || 'Failed to complete registration');
+      error: err => {
+        this.submitting.set(false);
+        const e = toAppError(err);
+        this.formError.set(e.fieldErrors[0]?.message ?? e.message);
       }
     });
   }

@@ -68,6 +68,11 @@ jobs:
         working-directory: ./frontend
         run: npm run build -- --configuration production
 
+      - name: Dependency audit (report only)
+        working-directory: ./frontend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
   docker:
     name: Docker Compose Smoke Check
     runs-on: ubuntu-latest
@@ -80,26 +85,21 @@ jobs:
       - name: Set up environment file
         run: cp .env.example .env
 
-      - name: Build Docker images
-        run: docker compose build
+      # Production-shaped stack only (no override): just nginx is published.
+      # --wait blocks until every container's healthcheck passes (backend health is on its internal port 8081).
+      - name: Build and start services
+        run: docker compose -f docker-compose.yml up -d --build --wait --wait-timeout 300
 
-      - name: Start services
-        run: docker compose up -d
-
-      - name: Wait for services health
+      - name: Smoke check through nginx
         run: |
-          for i in {1..30}; do
-            if curl -sf http://localhost:8080/actuator/health | grep -q "UP"; then
-              echo "Backend is healthy!"
-              break
-            fi
-            echo "Waiting for backend health... ($i/30)"
-            sleep 2
-          done
+          curl -sf http://localhost/ | grep -q '<app-root>'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/v1/monitors)" = "401"
+          curl -sI http://localhost/ | grep -qi 'content-security-policy'
 
-      - name: Smoke check frontend
-        run: curl -sf http://localhost/ > /dev/null
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml logs --no-color --tail=200
 
       - name: Tear down services
         if: always()
-        run: docker compose down -v
+        run: docker compose -f docker-compose.yml down -v

@@ -68,8 +68,10 @@ class UrlValidatorTest {
 
     @Test
     void shouldAllowSafePublicTargets() {
-        assertDoesNotThrow(() -> urlValidator.validate("https://google.com"));
-        assertDoesNotThrow(() -> urlValidator.validate("https://api.github.com/status"));
-        assertDoesNotThrow(() -> urlValidator.validate("http://example.com:8080/health"));
+        // Public IP literals keep this test independent of the host network (DNS64/NAT64 resolvers
+        // legitimately synthesize 64:ff9b::/96 addresses, which the policy blocks by design).
+        assertDoesNotThrow(() -> urlValidator.validate("https://1.1.1.1"));
+        assertDoesNotThrow(() -> urlValidator.validate("https://8.8.8.8/status"));
+        assertDoesNotThrow(() -> urlValidator.validate("http://[2606:4700:4700::1111]:8080/health"));
     }
 }

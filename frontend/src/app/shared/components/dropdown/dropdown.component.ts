@@ -1,41 +1,48 @@
-import { Component, ElementRef, HostListener, Input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, HostListener, Input, Output, inject, signal } from '@angular/core';
 
+/** Menu/popover that scales out of its trigger (top-right origin) and closes on outside click or Esc. */
 @Component({
   selector: 'app-dropdown',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="relative inline-block text-left">
       <div (click)="toggle()">
         <ng-content select="[trigger]"></ng-content>
       </div>
-
-      @if (isOpen) {
+      @if (isOpen()) {
         <div
-          role="menu"
-          aria-orientation="vertical"
-          class="origin-top-right absolute right-0 mt-2 w-48 rounded-md shadow-lg bg-white dark:bg-gray-700 ring-1 ring-black ring-opacity-5 z-50 focus:outline-none divide-y divide-gray-100 dark:divide-gray-600"
+          class="dp-pop absolute right-0 z-50 mt-2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-800"
+          [style.width]="width"
           (click)="onMenuClick()"
         >
           <ng-content select="[content]"></ng-content>
         </div>
       }
     </div>
-  `
+  `,
+  styles: [`
+    .dp-pop { transform-origin: top right; animation: dp-pop 180ms var(--ease-out-soft) both; }
+    @keyframes dp-pop { from { opacity: 0; transform: scale(0.96) translateY(-4px); } to { opacity: 1; transform: none; } }
+  `]
 })
 export class DropdownComponent {
   @Input() closeOnClick = true;
-  isOpen = false;
+  @Input() width = '14rem';
+  @Output() opened = new EventEmitter<void>();
 
-  constructor(private elementRef: ElementRef) {}
+  readonly isOpen = signal(false);
+  private readonly elementRef = inject(ElementRef);
 
   toggle(): void {
-    this.isOpen = !this.isOpen;
+    this.isOpen.update(open => !open);
+    if (this.isOpen()) {
+      this.opened.emit();
+    }
   }
 
   close(): void {
-    this.isOpen = false;
+    this.isOpen.set(false);
   }
 
   onMenuClick(): void {
@@ -49,5 +56,10 @@ export class DropdownComponent {
     if (!this.elementRef.nativeElement.contains(event.target)) {
       this.close();
     }
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    this.close();
   }
 }

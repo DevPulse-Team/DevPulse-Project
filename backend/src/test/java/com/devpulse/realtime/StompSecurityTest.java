@@ -94,6 +94,7 @@ class StompSecurityTest {
 
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
         accessor.setSessionId(sessionId);
+        accessor.setLeaveMutable(true); // mirrors StompSubProtocolHandler, which hands interceptors a mutable accessor
         accessor.setNativeHeader("Authorization", "Bearer " + token);
         Message<?> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 

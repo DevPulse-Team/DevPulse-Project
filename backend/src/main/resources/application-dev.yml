@@ -8,4 +8,4 @@ spring:
 devpulse:
   security:
     ssrf:
-      allow-private-targets: true # Allowed only in dev/test for local demo targets
+      allow-private-targets: ${DEVPULSE_ALLOW_PRIVATE_TARGETS:false} # opt-in for local demo targets; refused in prod

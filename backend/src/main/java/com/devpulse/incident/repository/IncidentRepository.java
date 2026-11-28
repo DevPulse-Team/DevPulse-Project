@@ -53,4 +53,7 @@ public interface IncidentRepository extends JpaRepository<Incident, UUID> {
 
     @Query("SELECT COUNT(i) FROM Incident i WHERE i.monitor.owner.id = :ownerId AND i.status <> 'RESOLVED'")
     long countOpenByOwnerId(@Param("ownerId") UUID ownerId);
+
+    @Query("SELECT COUNT(i) FROM Incident i WHERE i.monitor.id IN :monitorIds AND i.status <> 'RESOLVED'")
+    long countUnresolvedByMonitorIds(@Param("monitorIds") java.util.Collection<UUID> monitorIds);
 }

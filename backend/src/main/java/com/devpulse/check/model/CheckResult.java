@@ -1,5 +1,7 @@
 package com.devpulse.check.model;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import com.devpulse.monitor.model.Monitor;
 import jakarta.persistence.*;
 import java.time.Instant;
@@ -37,6 +39,7 @@ public class CheckResult {
     @Column(name = "error_message", length = 200)
     private String errorMessage;
 
+    @JdbcTypeCode(SqlTypes.SMALLINT)
     @Column(name = "redirect_count", nullable = false)
     private int redirectCount = 0;
 

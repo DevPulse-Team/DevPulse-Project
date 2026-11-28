@@ -9,7 +9,7 @@ import com.devpulse.check.model.CheckResult;
 import com.devpulse.check.model.CheckStatus;
 import com.devpulse.check.repository.CheckResultRepository;
 import com.devpulse.check.service.CheckHistoryService;
-import com.devpulse.common.dto.PageResponse;
+import com.devpulse.common.response.PageResponse;
 import com.devpulse.common.exception.ResourceNotFoundException;
 import com.devpulse.monitor.model.Monitor;
 import com.devpulse.monitor.repository.MonitorRepository;
@@ -72,8 +72,8 @@ class CheckHistoryServiceTest {
         monitor = new Monitor(owner, "My API", "https://api.example.com");
         monitor.setId(UUID.randomUUID());
 
-        ownerPrincipal = new UserPrincipal(owner.getId(), owner.getEmail(), owner.getRole(), 0);
-        otherPrincipal = new UserPrincipal(otherUser.getId(), otherUser.getEmail(), otherUser.getRole(), 0);
+        ownerPrincipal = new UserPrincipal(owner);
+        otherPrincipal = new UserPrincipal(otherUser);
     }
 
     @Test
@@ -107,5 +107,21 @@ class CheckHistoryServiceTest {
                 historyService.getChecksForMonitor(
                         monitor.getId(), null, null, null, PageRequest.of(0, 10), otherPrincipal
                 ));
+    }
+
+    @Test
+    void uptimePctSince_reportsShareOfNonDownChecksAndOmitsMonitorsWithoutData() {
+        UUID healthy = UUID.randomUUID();
+        UUID flaky = UUID.randomUUID();
+        UUID silent = UUID.randomUUID();
+        Instant since = Instant.parse("2026-11-27T00:00:00Z");
+        when(checkResultRepository.countChecksByMonitorSince(java.util.List.of(healthy, flaky, silent), since))
+                .thenReturn(java.util.List.of(new Object[]{healthy, 4L, 4L}, new Object[]{flaky, 3L, 2L}));
+
+        var uptime = historyService.uptimePctSince(java.util.List.of(healthy, flaky, silent), since);
+
+        assertEquals(100.0, uptime.get(healthy));
+        assertEquals(66.67, uptime.get(flaky));
+        assertFalse(uptime.containsKey(silent), "a monitor without checks must not be reported as 100%");
     }
 }

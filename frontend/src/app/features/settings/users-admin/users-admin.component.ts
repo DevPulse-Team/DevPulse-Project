@@ -1,296 +1,268 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Subject, debounceTime } from 'rxjs';
 import { UserService, Invitation } from '../../../core/services/user.service';
+import { AuthService } from '../../../core/services/auth.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { User } from '../../../core/models/user.model';
+import { toAppError } from '../../../core/models/problem.model';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
+
+interface PendingChange {
+  user: User;
+  patch: { role?: 'ADMIN' | 'USER'; enabled?: boolean };
+  title: string;
+  body: string;
+  confirm: string;
+}
 
 @Component({
   selector: 'app-users-admin',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, ModalComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [DatePipe, ReactiveFormsModule, ModalComponent],
   template: `
-    <div class="space-y-6">
-      <div class="flex items-center justify-between">
+    <section class="panel overflow-hidden">
+      <div class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Users &amp; Team Management</h3>
-          <p class="text-sm text-gray-500 dark:text-gray-400">Manage registered team members, roles, and pending invitations</p>
+          <h2 class="panel-title">People</h2>
+          <p class="text-sm text-gray-500 dark:text-gray-400">Accounts are created by invitation only.</p>
         </div>
-        <button
-          type="button"
-          (click)="openInviteModal()"
-          class="px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:ring-4 focus:ring-primary-300 dark:focus:ring-primary-800 transition-colors"
-        >
-          + Invite User
-        </button>
+        <div class="flex gap-2">
+          <label for="user-search" class="sr-only">Search people</label>
+          <input id="user-search" type="search" class="input h-9 w-52" placeholder="Name or email" (input)="search$.next($any($event.target).value)" />
+          <button type="button" class="btn btn-primary" (click)="openInvite()">Invite</button>
+        </div>
       </div>
-
-      <!-- Users Table -->
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
-        <div class="p-4 border-b border-gray-200 dark:border-gray-700 flex flex-wrap gap-4 items-center justify-between">
-          <input
-            type="text"
-            [value]="searchQuery()"
-            (input)="onSearch($event)"
-            placeholder="Search users..."
-            class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-64 p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-        </div>
-
-        <table class="w-full text-sm text-left text-gray-500 dark:text-gray-400">
-          <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
-            <tr>
-              <th scope="col" class="px-6 py-3">User</th>
-              <th scope="col" class="px-6 py-3">Role</th>
-              <th scope="col" class="px-6 py-3">Status</th>
-              <th scope="col" class="px-6 py-3">Created</th>
-              <th scope="col" class="px-6 py-3 text-right">Actions</th>
-            </tr>
-          </thead>
+      <div class="overflow-x-auto">
+        <table class="data-table">
+          <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Access</th><th scope="col">Last sign-in</th><th scope="col" class="text-right"><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>
-            @for (user of users(); track user.id) {
-              <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                <td class="px-6 py-4 font-medium text-gray-900 dark:text-white">
-                  <div>{{ user.displayName }}</div>
-                  <div class="text-xs text-gray-400 font-normal">{{ user.email }}</div>
+            @for (u of users(); track u.id) {
+              <tr>
+                <td>
+                  <p class="font-medium text-gray-900 dark:text-white">{{ u.displayName }}@if (isSelf(u)) {<span class="ml-1.5 text-xs font-normal text-gray-500 dark:text-gray-400">you</span>}</p>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">{{ u.email }}</p>
                 </td>
-                <td class="px-6 py-4">
-                  <span
-                    [class]="user.role === 'ADMIN' ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300' : 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300'"
-                    class="px-2.5 py-0.5 rounded-full text-xs font-semibold"
-                  >
-                    {{ user.role }}
-                  </span>
+                <td>{{ u.role === 'ADMIN' ? 'Administrator' : 'Member' }}</td>
+                <td>
+                  <span class="inline-flex items-center gap-1.5"><span class="signal-dot" [class]="u.enabled ? 'bg-green-500' : 'bg-gray-400'" aria-hidden="true"></span>{{ u.enabled ? 'Active' : 'Disabled' }}</span>
                 </td>
-                <td class="px-6 py-4">
-                  <span
-                    [class]="user.enabled ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300' : 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'"
-                    class="px-2.5 py-0.5 rounded-full text-xs font-medium"
-                  >
-                    {{ user.enabled ? 'Active' : 'Disabled' }}
-                  </span>
-                </td>
-                <td class="px-6 py-4 text-xs">
-                  {{ user.createdAt | date:'shortDate' }}
-                </td>
-                <td class="px-6 py-4 text-right space-x-2">
-                  <button
-                    type="button"
-                    (click)="toggleRole(user)"
-                    class="font-medium text-primary-600 dark:text-primary-400 hover:underline text-xs"
-                  >
-                    Make {{ user.role === 'ADMIN' ? 'USER' : 'ADMIN' }}
-                  </button>
-                  <button
-                    type="button"
-                    (click)="toggleEnabled(user)"
-                    [class]="user.enabled ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'"
-                    class="font-medium hover:underline text-xs"
-                  >
-                    {{ user.enabled ? 'Disable' : 'Enable' }}
-                  </button>
+                <td class="whitespace-nowrap text-gray-500 dark:text-gray-400">{{ u.lastLoginAt ? (u.lastLoginAt | date: 'MMM d, y') : 'Never' }}</td>
+                <td class="whitespace-nowrap text-right">
+                  @if (!isSelf(u)) {
+                    <div class="inline-flex gap-1.5">
+                      <button type="button" class="btn btn-ghost btn-sm" (click)="askRole(u)">{{ u.role === 'ADMIN' ? 'Make member' : 'Make administrator' }}</button>
+                      <button type="button" class="btn btn-ghost btn-sm" [class.text-red-700!]="u.enabled" (click)="askEnabled(u)">{{ u.enabled ? 'Disable' : 'Enable' }}</button>
+                    </div>
+                  }
                 </td>
               </tr>
             } @empty {
-              <tr>
-                <td colspan="5" class="px-6 py-8 text-center text-gray-400">
-                  No users found
-                </td>
-              </tr>
+              <tr><td colspan="5" class="py-8 text-center text-gray-500 dark:text-gray-400">No one matches this search.</td></tr>
             }
           </tbody>
         </table>
       </div>
+    </section>
 
-      <!-- Pending Invitations -->
-      <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 space-y-4">
-        <h4 class="text-md font-semibold text-gray-900 dark:text-white">Pending Invitations</h4>
-        @if (invitations().length === 0) {
-          <p class="text-sm text-gray-400">No pending invitations.</p>
-        } @else {
-          <div class="divide-y divide-gray-200 dark:divide-gray-700">
-            @for (inv of invitations(); track inv.id) {
-              <div class="py-3 flex items-center justify-between text-sm">
-                <div>
-                  <span class="font-medium text-gray-900 dark:text-white">{{ inv.email }}</span>
-                  <span class="ms-2 px-2 py-0.5 rounded text-xs bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">{{ inv.role }}</span>
-                  <div class="text-xs text-gray-400">Expires: {{ inv.expiresAt | date:'short' }}</div>
-                </div>
-                <button
-                  type="button"
-                  (click)="revokeInvitation(inv.id)"
-                  class="text-xs text-red-600 hover:text-red-800 dark:text-red-400"
-                >
-                  Revoke
-                </button>
+    <section class="panel mt-6 overflow-hidden" aria-labelledby="invites-title">
+      <div class="panel-head"><h2 id="invites-title" class="panel-title">Pending invitations</h2></div>
+      @if (invitations().length === 0) {
+        <p class="px-5 pb-5 text-sm text-gray-500 dark:text-gray-400">No invitations are waiting to be accepted.</p>
+      } @else {
+        <ul class="divide-y divide-gray-100 dark:divide-gray-700/60">
+          @for (inv of invitations(); track inv.id) {
+            <li class="flex items-center justify-between gap-3 px-5 py-3 text-sm">
+              <div>
+                <p class="text-gray-900 dark:text-white">{{ inv.email }}</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">{{ inv.role === 'ADMIN' ? 'Administrator' : 'Member' }}, expires {{ inv.expiresAt | date: 'MMM d, HH:mm' }}</p>
               </div>
+              <button type="button" class="btn btn-ghost btn-sm text-red-700! dark:text-red-300!" (click)="revoke(inv)">Revoke</button>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <app-modal [isOpen]="inviteOpen()" [title]="inviteLink() ? 'Invitation ready' : 'Invite someone'" [showFooter]="true" (closed)="inviteOpen.set(false)">
+      @if (inviteLink(); as link) {
+        <p>Send this link to {{ inviteForm.controls.email.value }}. It works once and expires in 7 days. It won't be shown again.</p>
+        <div class="flex gap-2">
+          <label for="invite-link" class="sr-only">Invitation link</label>
+          <input id="invite-link" class="input h-9 flex-1 text-xs" readonly [value]="link" (focus)="$any($event.target).select()" />
+          <button type="button" class="btn btn-secondary btn-sm h-9" (click)="copy(link)">{{ copied() ? 'Copied' : 'Copy' }}</button>
+        </div>
+      } @else {
+        <form [formGroup]="inviteForm" (ngSubmit)="submitInvite()" id="invite-form" class="space-y-4" novalidate>
+          <div>
+            <label for="invite-email" class="field-label">Email</label>
+            <input id="invite-email" type="email" class="input" formControlName="email" placeholder="colleague@company.com" />
+            @if (inviteError()) {
+              <p class="field-error">{{ inviteError() }}</p>
+            } @else if (inviteForm.controls.email.invalid && inviteForm.controls.email.touched) {
+              <p class="field-error">Enter a valid email address.</p>
             }
           </div>
-        }
-      </div>
-
-      <!-- Invite Modal -->
-      <app-modal
-        [isOpen]="isInviteModalOpen()"
-        title="Invite New Team Member"
-        [showFooter]="true"
-        (closed)="closeInviteModal()"
-      >
-        <form [formGroup]="inviteForm" class="space-y-4">
-          @if (createdInviteLink()) {
-            <div class="p-4 bg-green-50 dark:bg-green-900/30 rounded-lg border border-green-200 dark:border-green-800 text-sm">
-              <p class="font-semibold text-green-800 dark:text-green-300 mb-1">Invitation Created!</p>
-              <p class="text-xs text-green-700 dark:text-green-400 mb-2">Share this onboarding link with the user:</p>
-              <input
-                type="text"
-                readonly
-                [value]="createdInviteLink()"
-                class="w-full text-xs p-2 bg-white dark:bg-gray-800 border rounded"
-              />
+          <fieldset>
+            <legend class="field-label">Role</legend>
+            <div class="space-y-2">
+              <label class="flex items-start gap-2.5"><input type="radio" class="mt-1 accent-primary-600" formControlName="role" value="USER" /><span><span class="font-medium text-gray-800 dark:text-gray-200">Member</span><span class="block text-gray-500 dark:text-gray-400">Manages their own monitors.</span></span></label>
+              <label class="flex items-start gap-2.5"><input type="radio" class="mt-1 accent-primary-600" formControlName="role" value="ADMIN" /><span><span class="font-medium text-gray-800 dark:text-gray-200">Administrator</span><span class="block text-gray-500 dark:text-gray-400">Also manages people and system limits.</span></span></label>
             </div>
-          } @else {
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">User Email</label>
-              <input
-                type="email"
-                formControlName="email"
-                placeholder="colleague@company.com"
-                class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Role</label>
-              <select
-                formControlName="role"
-                class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="USER">USER (Regular Access)</option>
-                <option value="ADMIN">ADMIN (Full Administrative Access)</option>
-              </select>
-            </div>
-          }
+          </fieldset>
         </form>
+      }
+      <ng-container footer>
+        @if (inviteLink()) {
+          <button type="button" class="btn btn-primary" (click)="inviteOpen.set(false)">Done</button>
+        } @else {
+          <button type="button" class="btn btn-ghost" (click)="inviteOpen.set(false)">Cancel</button>
+          <button type="submit" form="invite-form" class="btn btn-primary" [disabled]="busy()">{{ busy() ? 'Creating…' : 'Create invitation' }}</button>
+        }
+      </ng-container>
+    </app-modal>
 
-        <div footer>
-          @if (!createdInviteLink()) {
-            <button
-              type="button"
-              (click)="submitInvite()"
-              [disabled]="inviteForm.invalid"
-              class="px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50"
-            >
-              Send Invitation
-            </button>
-          } @else {
-            <button
-              type="button"
-              (click)="closeInviteModal()"
-              class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 dark:bg-gray-700 dark:text-white rounded-lg hover:bg-gray-200"
-            >
-              Done
-            </button>
-          }
-        </div>
-      </app-modal>
-    </div>
+    <app-modal [isOpen]="!!pending()" [title]="pending()?.title ?? ''" [showFooter]="true" (closed)="pending.set(null)">
+      <p>{{ pending()?.body }}</p>
+      <ng-container footer>
+        <button type="button" class="btn btn-ghost" (click)="pending.set(null)">Cancel</button>
+        <button type="button" class="btn" [class]="pending()?.patch?.enabled === false ? 'btn-danger' : 'btn-primary'" [disabled]="busy()" (click)="applyPending()">{{ pending()?.confirm }}</button>
+      </ng-container>
+    </app-modal>
   `
 })
 export class UsersAdminComponent implements OnInit {
-  private userService = inject(UserService);
-  private toastService = inject(ToastService);
-  private fb = inject(FormBuilder);
+  private readonly userService = inject(UserService);
+  private readonly authService = inject(AuthService);
+  private readonly toastService = inject(ToastService);
 
   readonly users = signal<User[]>([]);
   readonly invitations = signal<Invitation[]>([]);
-  readonly searchQuery = signal('');
-  readonly isInviteModalOpen = signal(false);
-  readonly createdInviteLink = signal<string | null>(null);
+  readonly inviteOpen = signal(false);
+  readonly inviteLink = signal<string | null>(null);
+  readonly inviteError = signal<string | null>(null);
+  readonly copied = signal(false);
+  readonly busy = signal(false);
+  readonly pending = signal<PendingChange | null>(null);
+  readonly search$ = new Subject<string>();
+  private query = '';
 
-  readonly inviteForm = this.fb.group({
-    email: ['', [Validators.required, Validators.email]],
-    role: ['USER', [Validators.required]]
+  readonly inviteForm = new FormGroup({
+    email: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.email, Validators.maxLength(254)] }),
+    role: new FormControl<'USER' | 'ADMIN'>('USER', { nonNullable: true })
   });
 
   ngOnInit(): void {
     this.loadUsers();
     this.loadInvitations();
+    this.search$.pipe(debounceTime(250)).subscribe(q => {
+      this.query = q.trim();
+      this.loadUsers();
+    });
+    this.inviteForm.controls.email.valueChanges.subscribe(() => this.inviteError.set(null));
+  }
+
+  isSelf(user: User): boolean {
+    return user.id === this.authService.currentUser()?.id;
   }
 
   loadUsers(): void {
-    this.userService.listUsers(0, 50, this.searchQuery()).subscribe({
-      next: (res) => this.users.set(res.content),
-      error: () => this.toastService.error('Failed to load users')
-    });
+    this.userService.listUsers(0, 100, this.query).subscribe({ next: res => this.users.set(res.content), error: () => undefined });
   }
 
   loadInvitations(): void {
-    this.userService.listInvitations().subscribe({
-      next: (res) => this.invitations.set(res),
-      error: () => this.toastService.error('Failed to load invitations')
+    this.userService.listInvitations().subscribe({ next: res => this.invitations.set(res), error: () => undefined });
+  }
+
+  askRole(user: User): void {
+    const promote = user.role !== 'ADMIN';
+    this.pending.set({
+      user,
+      patch: { role: promote ? 'ADMIN' : 'USER' },
+      title: promote ? `Make ${user.displayName} an administrator?` : `Make ${user.displayName} a member?`,
+      body: promote
+        ? 'Administrators can invite people, change roles and edit system limits. They still cannot change other people’s monitors.'
+        : 'They lose access to people management and system limits, and are signed out of other sessions.',
+      confirm: promote ? 'Make administrator' : 'Make member'
     });
   }
 
-  onSearch(event: Event): void {
-    const query = (event.target as HTMLInputElement).value;
-    this.searchQuery.set(query);
-    this.loadUsers();
+  askEnabled(user: User): void {
+    const disable = user.enabled;
+    this.pending.set({
+      user,
+      patch: { enabled: !disable },
+      title: disable ? `Disable ${user.displayName}?` : `Enable ${user.displayName}?`,
+      body: disable
+        ? 'They are signed out everywhere and can no longer sign in. Their monitors keep running.'
+        : 'They can sign in again with their existing password.',
+      confirm: disable ? 'Disable account' : 'Enable account'
+    });
   }
 
-  toggleRole(user: User): void {
-    const newRole = user.role === 'ADMIN' ? 'USER' : 'ADMIN';
-    this.userService.adminUpdateUser(user.id, { role: newRole }).subscribe({
-      next: (updated) => {
-        this.toastService.success(`Role updated for ${updated.displayName}`);
+  applyPending(): void {
+    const change = this.pending();
+    if (!change) return;
+    this.busy.set(true);
+    this.userService.adminUpdateUser(change.user.id, change.patch).subscribe({
+      next: updated => {
+        this.busy.set(false);
+        this.pending.set(null);
+        this.toastService.success(`${updated.displayName} updated`);
         this.loadUsers();
       },
-      error: (err) => this.toastService.error(err?.error?.detail || 'Failed to update user role')
+      error: () => {
+        this.busy.set(false);
+        this.pending.set(null);
+      }
     });
   }
 
-  toggleEnabled(user: User): void {
-    const newEnabled = !user.enabled;
-    this.userService.adminUpdateUser(user.id, { enabled: newEnabled }).subscribe({
-      next: (updated) => {
-        this.toastService.success(`Account ${updated.enabled ? 'enabled' : 'disabled'}`);
-        this.loadUsers();
-      },
-      error: (err) => this.toastService.error(err?.error?.detail || 'Failed to update account status')
-    });
-  }
-
-  openInviteModal(): void {
-    this.createdInviteLink.set(null);
+  openInvite(): void {
+    this.inviteLink.set(null);
+    this.inviteError.set(null);
+    this.copied.set(false);
     this.inviteForm.reset({ email: '', role: 'USER' });
-    this.isInviteModalOpen.set(true);
-  }
-
-  closeInviteModal(): void {
-    this.isInviteModalOpen.set(false);
-    this.createdInviteLink.set(null);
+    this.inviteOpen.set(true);
   }
 
   submitInvite(): void {
+    this.inviteForm.markAllAsTouched();
     if (this.inviteForm.invalid) return;
+    this.busy.set(true);
     const { email, role } = this.inviteForm.getRawValue();
-
-    this.userService.createInvitation(email!, role!).subscribe({
-      next: (res) => {
-        this.createdInviteLink.set(res.inviteLink || 'Invitation created');
-        this.toastService.success('Invitation generated');
+    this.userService.createInvitation(email.trim(), role).subscribe({
+      next: res => {
+        this.busy.set(false);
+        this.inviteLink.set(res.inviteLink ?? null);
         this.loadInvitations();
       },
-      error: (err) => this.toastService.error(err?.error?.detail || 'Failed to generate invitation')
+      error: err => {
+        this.busy.set(false);
+        const e = toAppError(err);
+        this.inviteError.set(e.code === 'EMAIL_ALREADY_REGISTERED'
+          ? 'This email already has an account or a pending invitation.'
+          : e.fieldErrors[0]?.message ?? e.message);
+      }
     });
   }
 
-  revokeInvitation(id: string): void {
-    this.userService.revokeInvitation(id).subscribe({
+  copy(link: string): void {
+    navigator.clipboard?.writeText(link).then(() => {
+      this.copied.set(true);
+      setTimeout(() => this.copied.set(false), 2000);
+    }).catch(() => undefined);
+  }
+
+  revoke(inv: Invitation): void {
+    this.userService.revokeInvitation(inv.id).subscribe({
       next: () => {
-        this.toastService.success('Invitation revoked');
+        this.toastService.success(`Invitation for ${inv.email} revoked`);
         this.loadInvitations();
       },
-      error: () => this.toastService.error('Failed to revoke invitation')
+      error: () => undefined
     });
   }
 }

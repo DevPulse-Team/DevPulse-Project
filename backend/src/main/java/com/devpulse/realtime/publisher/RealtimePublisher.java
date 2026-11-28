@@ -25,8 +25,13 @@ public class RealtimePublisher {
         this.publishFailedCounter = meterRegistry.counter("devpulse.realtime.publish.failed");
     }
 
-    public void publishMonitorEvent(UUID userId, RealtimeEvent<?> event) {
-        publishToUser(userId, "/queue/monitors", event);
+    /**
+     * Sends immediately. For callers that already run after the commit (e.g. listeners of
+     * {@code CheckBatchPersistedEvent}, fired from an afterCommit callback): registering another
+     * synchronization there would never run, because Spring has already snapshotted the list.
+     */
+    public void sendMonitorEventNow(UUID userId, RealtimeEvent<?> event) {
+        doSend(userId, "/queue/monitors", event);
     }
 
     public void publishAlertEvent(UUID userId, RealtimeEvent<?> event) {

@@ -1,349 +1,304 @@
-import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Subject, debounceTime, distinctUntilChanged } from 'rxjs';
 import { MonitorService } from '../../../core/services/monitor.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { RealtimeService } from '../../../core/services/realtime.service';
 import { MonitorStatus, MonitorSummary } from '../../../core/models/monitor.model';
-import { MonitorStatusChangedPayload, MetricUpdatedPayload } from '../../../core/models/realtime.model';
+import { MetricUpdatedPayload, MonitorStatusChangedPayload } from '../../../core/models/realtime.model';
 import { StatusBadgeComponent } from '../../../shared/components/status-badge/status-badge.component';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ErrorStateComponent } from '../../../shared/components/state/error-state.component';
+import { formatAgo, formatMs, formatPct } from '../../../shared/utils/format';
+
+const PAGE_SIZE = 20;
 
 @Component({
   selector: 'app-monitor-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, StatusBadgeComponent, ModalComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [FormsModule, RouterLink, StatusBadgeComponent, ModalComponent, PaginationComponent, ErrorStateComponent],
   template: `
-    <div class="space-y-6">
-      <!-- Header -->
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Monitors</h1>
-          <p class="text-sm text-gray-500 dark:text-gray-400">
-            Manage your monitored external endpoints and their verification parameters
-          </p>
-        </div>
-        <a
-          routerLink="/monitors/new"
-          class="inline-flex items-center justify-center px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:ring-4 focus:ring-primary-300 dark:bg-primary-600 dark:hover:bg-primary-700 dark:focus:ring-primary-800 shadow-sm transition-colors"
-        >
-          <svg class="w-4 h-4 me-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
-          </svg>
-          New Monitor
-        </a>
+    <header class="page-header">
+      <div>
+        <h1 class="page-title">Monitors</h1>
+        <p class="page-lede">Endpoints DevPulse requests on a schedule. Open one to see its history and alert rules.</p>
       </div>
+      <a routerLink="/monitors/new" class="btn btn-primary">
+        <svg class="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+        Add monitor
+      </a>
+    </header>
 
-      <!-- Controls & Filters -->
-      <div class="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-        <div class="relative w-full sm:w-80">
-          <div class="absolute inset-y-0 start-0 flex items-center ps-3 pointer-events-none text-gray-400">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-            </svg>
-          </div>
-          <input
-            type="text"
-            [(ngModel)]="searchQuery"
-            (ngModelChange)="onSearchChange()"
-            placeholder="Search by name or URL..."
-            class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full ps-10 p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white"
-          />
+    <section class="panel overflow-hidden">
+      <div class="flex flex-col gap-3 border-b border-gray-100 px-5 py-3.5 sm:flex-row sm:items-center dark:border-gray-700/60">
+        <div class="relative sm:w-80">
+          <label for="monitor-search" class="sr-only">Search by name or URL</label>
+          <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
+          <input id="monitor-search" type="search" class="input h-9 pl-9" placeholder="Search by name or URL"
+                 [ngModel]="query()" (ngModelChange)="search$.next($event)" />
         </div>
-
-        <div class="flex items-center gap-3 w-full sm:w-auto">
-          <label class="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap">Filter Status:</label>
-          <select
-            [(ngModel)]="selectedStatus"
-            (ngModelChange)="loadMonitors()"
-            class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="">All Statuses</option>
-            <option value="UP">UP</option>
-            <option value="DEGRADED">DEGRADED</option>
-            <option value="DOWN">DOWN</option>
-            <option value="UNKNOWN">UNKNOWN</option>
-          </select>
+        <div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Filter by status">
+          @for (s of statusFilters; track s.value) {
+            <button type="button" role="radio" [attr.aria-checked]="status() === s.value" (click)="setStatus(s.value)"
+                    class="h-8 rounded-full px-3 text-[0.8125rem] font-medium ring-1 ring-inset"
+                    [class]="status() === s.value
+                      ? 'bg-gray-900 text-white ring-gray-900 dark:bg-white dark:text-gray-900 dark:ring-white'
+                      : 'text-gray-600 ring-gray-300 hover:bg-gray-100 dark:text-gray-300 dark:ring-gray-600 dark:hover:bg-gray-700'">
+              {{ s.label }}
+            </button>
+          }
         </div>
       </div>
 
-      <!-- Content Area -->
-      @if (loading()) {
-        <div class="p-12 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-          <div class="inline-block animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full mb-3"></div>
-          <div>Loading monitors...</div>
+      @if (error(); as err) {
+        <div class="p-5"><app-error-state [traceId]="err.traceId" (retry)="load()"></app-error-state></div>
+      } @else if (loading() && monitors().length === 0) {
+        <div class="divide-y divide-gray-100 dark:divide-gray-700/60">
+          @for (i of [1,2,3,4]; track i) {
+            <div class="flex items-center gap-6 px-5 py-4"><div class="skeleton h-4 w-48"></div><div class="skeleton h-5 w-16"></div><div class="skeleton ml-auto h-4 w-24"></div></div>
+          }
         </div>
       } @else if (monitors().length === 0) {
-        <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-          <div class="w-16 h-16 mx-auto mb-4 text-gray-400 dark:text-gray-500">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-1">No monitors found</h3>
-          <p class="text-sm text-gray-500 dark:text-gray-400 max-w-sm mx-auto mb-6">
-            @if (searchQuery || selectedStatus) {
-              No monitors match the specified filters. Try clearing your search parameters.
-            } @else {
-              You haven't configured any API endpoints or services for monitoring yet.
-            }
-          </p>
-          @if (!searchQuery && !selectedStatus) {
-            <a
-              routerLink="/monitors/new"
-              class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:ring-4 focus:ring-primary-300 dark:bg-primary-600 dark:hover:bg-primary-700 dark:focus:ring-primary-800"
-            >
-              Add First Monitor
-            </a>
+        <div class="px-5 py-12 text-center">
+          @if (query() || status()) {
+            <p class="font-medium text-gray-900 dark:text-white">No monitor matches these filters</p>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Try another search term, or show every status.</p>
+            <button type="button" class="btn btn-secondary mt-4" (click)="clearFilters()">Clear filters</button>
+          } @else {
+            <p class="font-medium text-gray-900 dark:text-white">No monitors yet</p>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Add an endpoint and the first check runs right away.</p>
+            <a routerLink="/monitors/new" class="btn btn-primary mt-4">Add monitor</a>
           }
         </div>
       } @else {
-        <!-- Monitors Table -->
-        <div class="overflow-x-auto bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-          <table class="w-full text-sm text-left text-gray-500 dark:text-gray-400">
-            <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700/50 dark:text-gray-300 border-b border-gray-200 dark:border-gray-700">
+        <div class="overflow-x-auto" [class.opacity-60]="loading()">
+          <table class="data-table">
+            <thead>
               <tr>
-                <th scope="col" class="px-6 py-3.5">Monitor</th>
-                <th scope="col" class="px-6 py-3.5">Status</th>
-                <th scope="col" class="px-6 py-3.5">Interval</th>
-                <th scope="col" class="px-6 py-3.5">Last Latency</th>
-                <th scope="col" class="px-6 py-3.5">Last Check</th>
-                <th scope="col" class="px-6 py-3.5 text-right">Actions</th>
+                <th scope="col">Monitor</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="text-right">Last response</th>
+                <th scope="col" class="text-right">Uptime 24h</th>
+                <th scope="col" class="hidden text-right xl:table-cell">Checked</th>
+                <th scope="col" class="text-right"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            <tbody>
               @for (m of monitors(); track m.id) {
-                <tr class="hover:bg-gray-50 dark:hover:bg-gray-750 transition-colors">
-                  <td class="px-6 py-4">
-                    <a [routerLink]="['/monitors', m.id]" class="font-semibold text-gray-900 dark:text-white hover:text-primary-600 dark:hover:text-primary-400 block">
-                      {{ m.name }}
-                    </a>
-                    <span class="text-xs text-gray-400 font-mono block truncate max-w-xs md:max-w-md">{{ m.url }}</span>
+                <tr [class.live-flash]="flashId() === m.id">
+                  <td class="max-w-[24rem]">
+                    <a [routerLink]="['/monitors', m.id]" class="block truncate font-medium text-gray-900 hover:text-primary-700 dark:text-white dark:hover:text-primary-300">{{ m.name }}</a>
+                    <span class="block truncate text-xs text-gray-500 dark:text-gray-400">{{ m.url }}</span>
                   </td>
-                  <td class="px-6 py-4">
-                    <app-status-badge [status]="m.status"></app-status-badge>
-                    @if (!m.enabled) {
-                      <span class="ms-2 text-xs font-medium text-gray-400 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded">Paused</span>
-                    }
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-gray-700 dark:text-gray-300">
-                    {{ m.intervalSeconds }}s
-                  </td>
-                  <td class="px-6 py-4 whitespace-nowrap">
-                    @if (m.lastLatencyMs !== null) {
-                      <span [class.text-green-600]="m.lastLatencyMs < 500" [class.text-yellow-600]="m.lastLatencyMs >= 500 && m.lastLatencyMs < 2000" [class.text-red-600]="m.lastLatencyMs >= 2000" class="font-mono font-medium">
-                        {{ m.lastLatencyMs }} ms
-                      </span>
+                  <td>
+                    @if (m.enabled) {
+                      <app-status-badge [status]="m.status"></app-status-badge>
                     } @else {
-                      <span class="text-gray-400">—</span>
+                      <span class="inline-flex items-center gap-1.5 rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 ring-1 ring-inset ring-gray-500/20 dark:bg-gray-700 dark:text-gray-300">
+                        <svg class="h-3 w-3" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="3" y="2.5" width="2" height="7" rx=".6"/><rect x="7" y="2.5" width="2" height="7" rx=".6"/></svg>Paused
+                      </span>
                     }
                   </td>
-                  <td class="px-6 py-4 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">
-                    {{ m.lastCheckedAt ? (m.lastCheckedAt | date:'medium') : 'Never' }}
+                  <td class="text-right whitespace-nowrap">
+                    {{ formatMs(m.lastLatencyMs) }}
+                    @if (m.lastHttpStatus) { <span class="ml-1 text-xs text-gray-500 dark:text-gray-400">{{ m.lastHttpStatus }}</span> }
                   </td>
-                  <td class="px-6 py-4 text-right whitespace-nowrap space-x-2">
-                    <button
-                      (click)="togglePause(m)"
-                      type="button"
-                      [title]="m.enabled ? 'Pause monitoring' : 'Resume monitoring'"
-                      class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
-                    >
-                      @if (m.enabled) {
-                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zM7 8a1 1 0 012 0v4a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v4a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
-                      } @else {
-                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"/></svg>
-                      }
-                    </button>
-                    <a
-                      [routerLink]="['/monitors', m.id, 'edit']"
-                      title="Edit settings"
-                      class="inline-block p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
-                    >
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                    </a>
-                    <button
-                      (click)="confirmDelete(m)"
-                      type="button"
-                      title="Delete monitor"
-                      class="p-1.5 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-gray-700"
-                    >
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                    </button>
+                  <td class="text-right">{{ formatPct(m.uptime24hPct) }}</td>
+                  <td class="hidden whitespace-nowrap text-right text-gray-500 xl:table-cell dark:text-gray-400">
+                    {{ formatAgo(m.lastCheckedAt) }}<span class="block text-xs">every {{ m.intervalSeconds }}s</span>
+                  </td>
+                  <td class="whitespace-nowrap text-right">
+                    <div class="inline-flex gap-0.5">
+                      <button type="button" class="icon-btn h-9 w-9" (click)="togglePause(m)" [disabled]="pendingId() === m.id"
+                              [attr.aria-label]="(m.enabled ? 'Pause ' : 'Resume ') + m.name" [title]="m.enabled ? 'Pause' : 'Resume'">
+                        @if (m.enabled) {
+                          <svg class="h-4 w-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3" width="2.5" height="10" rx=".8"/><rect x="9.5" y="3" width="2.5" height="10" rx=".8"/></svg>
+                        } @else {
+                          <svg class="h-4 w-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5Z"/></svg>
+                        }
+                      </button>
+                      <a [routerLink]="['/monitors', m.id, 'edit']" class="icon-btn h-9 w-9" [attr.aria-label]="'Edit ' + m.name" title="Edit">
+                        <svg class="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 3 2.5 2.5L6 12.5H3.5V10L10.5 3Z"/></svg>
+                      </a>
+                      <button type="button" class="icon-btn h-9 w-9 hover:text-red-700! dark:hover:text-red-300!" (click)="confirmDelete(m)"
+                              [attr.aria-label]="'Delete ' + m.name" title="Delete">
+                        <svg class="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               }
             </tbody>
           </table>
         </div>
+        <app-pagination [page]="page()" [size]="pageSize" [total]="total()" (pageChange)="goTo($event)"></app-pagination>
       }
+    </section>
 
-      <!-- Delete Confirmation Modal -->
-      <app-modal
-        [isOpen]="isDeleteModalOpen()"
-        title="Delete Monitor"
-        (closeModal)="isDeleteModalOpen.set(false)"
-      >
-        <div class="space-y-4">
-          <p class="text-sm text-gray-600 dark:text-gray-300">
-            Are you sure you want to delete the monitor
-            <strong class="text-gray-900 dark:text-white">"{{ monitorToDelete()?.name }}"</strong>?
-            This will stop all verification checks.
-          </p>
-          <div class="flex justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
-            <button
-              (click)="isDeleteModalOpen.set(false)"
-              type="button"
-              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              (click)="executeDelete()"
-              type="button"
-              class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 focus:ring-4 focus:ring-red-300 dark:focus:ring-red-900"
-            >
-              Delete Monitor
-            </button>
-          </div>
-        </div>
-      </app-modal>
-    </div>
+    <app-modal [isOpen]="!!monitorToDelete()" title="Delete this monitor?" [showFooter]="true" (closed)="monitorToDelete.set(null)">
+      <p>
+        <strong class="font-medium text-gray-900 dark:text-white">{{ monitorToDelete()?.name }}</strong> stops being checked
+        and disappears from your dashboards. Its past alerts and incidents stay in history.
+      </p>
+      <ng-container footer>
+        <button type="button" class="btn btn-secondary" (click)="monitorToDelete.set(null)">Keep monitor</button>
+        <button type="button" class="btn btn-danger" [disabled]="deleting()" (click)="executeDelete()">
+          {{ deleting() ? 'Deleting…' : 'Delete monitor' }}
+        </button>
+      </ng-container>
+    </app-modal>
   `
 })
 export class MonitorListComponent implements OnInit, OnDestroy {
-  private monitorService = inject(MonitorService);
-  private toastService = inject(ToastService);
-  readonly realtimeService = inject(RealtimeService);
+  private readonly monitorService = inject(MonitorService);
+  private readonly toastService = inject(ToastService);
+  private readonly realtimeService = inject(RealtimeService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly formatMs = formatMs;
+  readonly formatPct = formatPct;
+  readonly formatAgo = formatAgo;
+  readonly pageSize = PAGE_SIZE;
+
+  readonly statusFilters: { value: '' | MonitorStatus; label: string }[] = [
+    { value: '', label: 'All' },
+    { value: 'DOWN', label: 'Down' },
+    { value: 'DEGRADED', label: 'Degraded' },
+    { value: 'UP', label: 'Up' },
+    { value: 'UNKNOWN', label: 'Unknown' }
+  ];
 
   readonly monitors = signal<MonitorSummary[]>([]);
-  readonly loading = signal<boolean>(true);
-  readonly isDeleteModalOpen = signal<boolean>(false);
+  readonly loading = signal(true);
+  readonly error = signal<{ traceId?: string } | null>(null);
+  readonly query = signal('');
+  readonly status = signal<'' | MonitorStatus>('');
+  readonly page = signal(0);
+  readonly total = signal(0);
   readonly monitorToDelete = signal<MonitorSummary | null>(null);
+  readonly deleting = signal(false);
+  readonly pendingId = signal<string | null>(null);
+  readonly flashId = signal<string | null>(null);
 
-  searchQuery = '';
-  selectedStatus: '' | MonitorStatus = '';
-  private subs = new Subscription();
-  private softRefreshTimer: any = null;
+  readonly search$ = new Subject<string>();
+  private softRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
   ngOnInit(): void {
-    this.loadMonitors();
-    this.initRealtimeSubscriptions();
-    this.startSoftRefreshTimer();
-  }
+    // The navbar search navigates here with ?q=.
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => {
+      const q = params.get('q') ?? '';
+      if (q !== this.query()) {
+        this.query.set(q);
+        this.page.set(0);
+      }
+      this.load();
+    });
 
-  private initRealtimeSubscriptions(): void {
-    this.subs.add(
-      this.realtimeService.resync$.subscribe(() => {
-        this.loadMonitors();
-      })
-    );
+    this.search$.pipe(debounceTime(250), distinctUntilChanged(), takeUntilDestroyed(this.destroyRef)).subscribe(q => {
+      this.router.navigate([], { relativeTo: this.route, queryParams: { q: q.trim() || null }, queryParamsHandling: 'merge', replaceUrl: true });
+    });
 
-    this.subs.add(
-      this.realtimeService.monitors$.subscribe(event => {
-        if (event.type === 'MONITOR_STATUS_CHANGED') {
-          const payload = event.payload as MonitorStatusChangedPayload;
-          this.monitors.update(list =>
-            list.map(m =>
-              m.id === payload.monitorId
-                ? {
-                    ...m,
-                    status: payload.status,
-                    lastLatencyMs: payload.latencyMs,
-                    lastHttpStatus: payload.httpStatus,
-                    lastCheckedAt: payload.changedAt
-                  }
-                : m
-            )
-          );
-        } else if (event.type === 'METRIC_UPDATED') {
-          const payload = event.payload as MetricUpdatedPayload;
-          this.monitors.update(list =>
-            list.map(m =>
-              m.id === payload.monitorId
-                ? {
-                    ...m,
-                    lastLatencyMs: payload.latencyMs,
-                    lastHttpStatus: payload.httpStatus,
-                    lastCheckedAt: payload.checkedAt
-                  }
-                : m
-            )
-          );
-        }
-      })
-    );
-  }
+    this.realtimeService.resync$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.load());
+    this.realtimeService.monitors$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
+      if (event.type === 'MONITOR_STATUS_CHANGED') {
+        const p = event.payload as MonitorStatusChangedPayload;
+        this.patch(p.monitorId, { status: p.status, lastLatencyMs: p.latencyMs, lastHttpStatus: p.httpStatus, lastCheckedAt: p.changedAt });
+      } else if (event.type === 'METRIC_UPDATED') {
+        const p = event.payload as MetricUpdatedPayload;
+        this.patch(p.monitorId, { lastLatencyMs: p.latencyMs, lastHttpStatus: p.httpStatus, lastCheckedAt: p.checkedAt });
+      }
+    });
 
-  private startSoftRefreshTimer(): void {
-    if (typeof window !== 'undefined') {
-      this.softRefreshTimer = setInterval(() => {
-        if (this.realtimeService.connectionState() !== 'CONNECTED') {
-          this.loadMonitors();
-        }
-      }, 60000);
-    }
+    this.softRefreshTimer = setInterval(() => {
+      if (this.realtimeService.connectionState() !== 'CONNECTED') this.load();
+    }, 60000);
   }
 
   ngOnDestroy(): void {
-    this.subs.unsubscribe();
-    if (this.softRefreshTimer) {
-      clearInterval(this.softRefreshTimer);
-    }
+    if (this.softRefreshTimer) clearInterval(this.softRefreshTimer);
   }
 
-  loadMonitors(): void {
+  load(): void {
     this.loading.set(true);
+    this.error.set(null);
     this.monitorService.getMonitors({
-      search: this.searchQuery ? this.searchQuery.trim() : undefined,
-      status: this.selectedStatus ? this.selectedStatus : undefined
+      search: this.query() || undefined,
+      status: this.status() || undefined,
+      page: this.page(),
+      size: PAGE_SIZE
     }).subscribe({
       next: res => {
         this.monitors.set(res.content);
+        this.total.set(res.totalElements);
         this.loading.set(false);
       },
-      error: () => {
+      error: (err: HttpErrorResponse) => {
+        this.error.set({ traceId: err.error?.traceId });
         this.loading.set(false);
       }
     });
   }
 
-  onSearchChange(): void {
-    this.loadMonitors();
+  setStatus(value: '' | MonitorStatus): void {
+    this.status.set(value);
+    this.page.set(0);
+    this.load();
+  }
+
+  clearFilters(): void {
+    this.status.set('');
+    this.page.set(0);
+    this.router.navigate([], { relativeTo: this.route, queryParams: { q: null }, queryParamsHandling: 'merge' });
+  }
+
+  goTo(page: number): void {
+    this.page.set(page);
+    this.load();
   }
 
   togglePause(m: MonitorSummary): void {
-    const action$ = m.enabled
-      ? this.monitorService.pauseMonitor(m.id)
-      : this.monitorService.resumeMonitor(m.id);
-
+    this.pendingId.set(m.id);
+    const action$ = m.enabled ? this.monitorService.pauseMonitor(m.id) : this.monitorService.resumeMonitor(m.id);
     action$.subscribe({
       next: updated => {
-        this.toastService.success(
-          `Monitor "${updated.name}" is now ${updated.enabled ? 'active' : 'paused'}`
-        );
-        this.loadMonitors();
-      }
+        this.pendingId.set(null);
+        this.toastService.success(`${updated.name} ${updated.enabled ? 'resumed' : 'paused'}`);
+        this.load();
+      },
+      error: () => this.pendingId.set(null)
     });
   }
 
   confirmDelete(m: MonitorSummary): void {
     this.monitorToDelete.set(m);
-    this.isDeleteModalOpen.set(true);
   }
 
   executeDelete(): void {
     const target = this.monitorToDelete();
     if (!target) return;
-
+    this.deleting.set(true);
     this.monitorService.deleteMonitor(target.id).subscribe({
       next: () => {
-        this.toastService.success(`Monitor "${target.name}" was deleted`);
-        this.isDeleteModalOpen.set(false);
+        this.deleting.set(false);
         this.monitorToDelete.set(null);
-        this.loadMonitors();
-      }
+        this.toastService.success(`${target.name} deleted`);
+        this.load();
+      },
+      error: () => this.deleting.set(false)
     });
+  }
+
+  private patch(id: string, patch: Partial<MonitorSummary>): void {
+    if (!this.monitors().some(m => m.id === id)) return;
+    this.monitors.update(list => list.map(m => (m.id === id ? { ...m, ...patch } : m)));
+    this.flashId.set(id);
+    setTimeout(() => this.flashId() === id && this.flashId.set(null), 1700);
   }
 }

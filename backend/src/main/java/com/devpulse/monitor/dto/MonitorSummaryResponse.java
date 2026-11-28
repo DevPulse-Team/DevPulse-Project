@@ -19,7 +19,7 @@ public record MonitorSummaryResponse(
         Integer lastHttpStatus,
         Double uptime24hPct
 ) {
-    public static MonitorSummaryResponse from(Monitor m) {
+    public static MonitorSummaryResponse from(Monitor m, Double uptime24hPct) {
         return new MonitorSummaryResponse(
                 m.getId(),
                 m.getOwner().getId(),
@@ -31,7 +31,7 @@ public record MonitorSummaryResponse(
                 m.getLastCheckedAt(),
                 m.getLastLatencyMs(),
                 m.getLastHttpStatus(),
-                null // Populated when aggregates are calculated in Phase 5
+                uptime24hPct
         );
     }
 }

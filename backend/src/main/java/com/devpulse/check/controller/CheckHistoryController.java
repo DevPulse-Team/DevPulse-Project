@@ -5,7 +5,7 @@ import com.devpulse.auth.security.UserPrincipal;
 import com.devpulse.check.dto.CheckResultDto;
 import com.devpulse.check.model.CheckStatus;
 import com.devpulse.check.service.CheckHistoryService;
-import com.devpulse.common.dto.PageResponse;
+import com.devpulse.common.response.PageResponse;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;

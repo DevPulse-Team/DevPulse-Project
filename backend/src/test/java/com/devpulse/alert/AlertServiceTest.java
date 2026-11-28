@@ -73,7 +73,7 @@ class AlertServiceTest {
         owner.setDisplayName("User One");
         owner.setRole(UserRole.USER);
 
-        ownerPrincipal = new UserPrincipal(owner.getId(), owner.getEmail(), owner.getRole(), 1L, true);
+        ownerPrincipal = new UserPrincipal(owner);
 
         monitor = new Monitor();
         monitor.setId(UUID.randomUUID());
@@ -96,8 +96,8 @@ class AlertServiceTest {
         var result = alertService.listAlerts(null, null, null, null, null, PageRequest.of(0, 20), ownerPrincipal, null);
 
         assertNotNull(result);
-        assertEquals(1, result.items().size());
-        assertEquals(alert.getTitle(), result.items().get(0).title());
+        assertEquals(1, result.content().size());
+        assertEquals(alert.getTitle(), result.content().get(0).title());
     }
 
     @Test

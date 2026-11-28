@@ -1,12 +1,274 @@
 @import "tailwindcss";
 
+/*
+ * DevPulse design system — "instrument panel".
+ * Neutral graphite chrome; colour is reserved for signal (status) and for the single action accent (cobalt).
+ * Tailwind v4 reads its configuration from this file (tailwind.config.js is not loaded by v4).
+ */
+
+/* Theme is class-driven (<html class="dark">), toggled by ThemeService — never by the OS media query alone. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme static {
+  --font-sans: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+
+  /* Graphite neutrals: faintly cool, never pure black or white-cream. */
+  --color-gray-50: #f5f6f5;
+  --color-gray-100: #edefee;
+  --color-gray-200: #e1e4e3;
+  --color-gray-300: #cbd0d0;
+  --color-gray-400: #98a0a3;
+  --color-gray-500: #6c747a;
+  --color-gray-600: #50585f;
+  --color-gray-700: #383f46;
+  --color-gray-800: #242a30;
+  --color-gray-900: #181c21;
+  --color-gray-950: #101317;
+
+  /* Cobalt: the only action colour. */
+  --color-primary-50: #eef2fd;
+  --color-primary-100: #dce4fb;
+  --color-primary-200: #b9c8f6;
+  --color-primary-300: #8ea5ee;
+  --color-primary-400: #6f8de8;
+  --color-primary-500: #4a6ade;
+  --color-primary-600: #2f4fd0;
+  --color-primary-700: #2740ae;
+  --color-primary-800: #23378a;
+  --color-primary-900: #1f2f6b;
+  --color-primary-950: #141d42;
+  --color-blue-50: var(--color-primary-50);
+  --color-blue-100: var(--color-primary-100);
+  --color-blue-200: var(--color-primary-200);
+  --color-blue-300: var(--color-primary-300);
+  --color-blue-400: var(--color-primary-400);
+  --color-blue-500: var(--color-primary-500);
+  --color-blue-600: var(--color-primary-600);
+  --color-blue-700: var(--color-primary-700);
+  --color-blue-800: var(--color-primary-800);
+  --color-blue-900: var(--color-primary-900);
+  --color-blue-950: var(--color-primary-950);
+
+  /* Signal colours (status UP / DEGRADED / DOWN). Tuned for AA text on their own tints in both themes. */
+  --color-green-50: #ecf7f1;
+  --color-green-100: #d4eee0;
+  --color-green-200: #a9dcc1;
+  --color-green-300: #74c39c;
+  --color-green-400: #45a97a;
+  --color-green-500: #1f9366;
+  --color-green-600: #18805a;
+  --color-green-700: #136649;
+  --color-green-800: #11503b;
+  --color-green-900: #0e3f2f;
+  --color-green-950: #08261c;
+  --color-emerald-500: var(--color-green-500);
+
+  --color-amber-50: #fcf5e8;
+  --color-amber-100: #f8e8c8;
+  --color-amber-200: #f0cf8f;
+  --color-amber-300: #e5b257;
+  --color-amber-400: #d4952e;
+  --color-amber-500: #bd7d1a;
+  --color-amber-600: #a86a12;
+  --color-amber-700: #87530f;
+  --color-amber-800: #6a4111;
+  --color-amber-900: #573611;
+  --color-amber-950: #321e07;
+  --color-yellow-50: var(--color-amber-50);
+  --color-yellow-100: var(--color-amber-100);
+  --color-yellow-200: var(--color-amber-200);
+  --color-yellow-300: var(--color-amber-300);
+  --color-yellow-400: var(--color-amber-400);
+  --color-yellow-500: var(--color-amber-500);
+  --color-yellow-600: var(--color-amber-600);
+  --color-yellow-700: var(--color-amber-700);
+  --color-yellow-800: var(--color-amber-800);
+  --color-yellow-900: var(--color-amber-900);
+
+  --color-red-50: #fcefed;
+  --color-red-100: #f8dcd8;
+  --color-red-200: #f0b7af;
+  --color-red-300: #e58a7e;
+  --color-red-400: #d9604f;
+  --color-red-500: #cc4535;
+  --color-red-600: #c2362b;
+  --color-red-700: #9f2b22;
+  --color-red-800: #7f241e;
+  --color-red-900: #66201b;
+  --color-red-950: #3b110e;
+
+  /* Depth comes from hairlines, not drop shadows. Shadows are reserved for floating layers. */
+  --shadow-xs: 0 1px 0 rgb(16 19 23 / 0.04);
+  --shadow-sm: 0 1px 0 rgb(16 19 23 / 0.04);
+  --shadow: 0 1px 0 rgb(16 19 23 / 0.04);
+  --shadow-md: 0 1px 0 rgb(16 19 23 / 0.05);
+  --shadow-lg: 0 12px 32px -12px rgb(16 19 23 / 0.28), 0 0 0 1px rgb(16 19 23 / 0.06);
+  --shadow-xl: 0 24px 48px -16px rgb(16 19 23 / 0.32), 0 0 0 1px rgb(16 19 23 / 0.06);
+  --shadow-2xl: 0 24px 48px -16px rgb(16 19 23 / 0.32), 0 0 0 1px rgb(16 19 23 / 0.06);
+
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1rem;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @layer base {
+  :root {
+    color-scheme: light;
+    --dp-surface: #ffffff;
+    --dp-chrome: rgb(245 246 245 / 0.78);
+    --dp-line: var(--color-gray-200);
+  }
+  :root.dark {
+    color-scheme: dark;
+    --dp-surface: var(--color-gray-800);
+    --dp-chrome: rgb(24 28 33 / 0.78);
+    --dp-line: var(--color-gray-700);
+  }
+
   html {
-    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    font-family: var(--font-sans);
+    font-size: 100%;
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
   }
 
   body {
     @apply bg-gray-50 text-gray-900 antialiased dark:bg-gray-900 dark:text-gray-100;
     min-height: 100vh;
+    line-height: 1.5;
+    font-feature-settings: "cv11", "ss01";
+    transition: background-color 240ms var(--ease-out-soft), color 240ms var(--ease-out-soft);
   }
+
+  /* Size-specific tracking: tighter as type grows, neutral for body text. */
+  h1 { letter-spacing: -0.022em; line-height: 1.15; }
+  h2 { letter-spacing: -0.015em; line-height: 1.25; }
+  h3 { letter-spacing: -0.01em; line-height: 1.3; }
+
+  /* Figures line up in tables, readouts and charts. */
+  table, .tabular, time, dd { font-variant-numeric: tabular-nums; }
+
+  ::selection { background: var(--color-primary-200); color: var(--color-gray-950); }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary-500);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  /* Pressed state is immediate (on pointer-down), and returns quickly. */
+  button:not(:disabled), a[role="button"], .btn {
+    transition: transform 120ms var(--ease-out-soft), background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  }
+  button:not(:disabled):active, a[role="button"]:active, .btn:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  button:disabled { cursor: not-allowed; }
+
+  input, select, textarea { font: inherit; }
+}
+
+@layer components {
+  .page-header {
+    @apply flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between mb-6;
+  }
+  .page-title {
+    @apply text-2xl font-semibold text-gray-900 dark:text-white;
+    letter-spacing: -0.022em;
+  }
+  .page-lede {
+    @apply mt-1 text-sm text-gray-500 dark:text-gray-400 max-w-prose;
+  }
+
+  .panel {
+    @apply rounded-xl border border-gray-200 bg-white dark:border-gray-700/80 dark:bg-gray-800;
+  }
+  .panel-head {
+    @apply flex items-center justify-between gap-3 px-5 pt-4 pb-3;
+  }
+  .panel-title {
+    @apply text-[0.9375rem] font-semibold text-gray-900 dark:text-white;
+    letter-spacing: -0.01em;
+  }
+  .panel-note {
+    @apply text-xs text-gray-500 dark:text-gray-400;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 h-9 text-sm font-medium whitespace-nowrap select-none
+           disabled:opacity-50;
+  }
+  .btn-primary { @apply bg-primary-600 text-white hover:bg-primary-700 dark:bg-primary-500 dark:hover:bg-primary-400 dark:text-gray-950; }
+  .btn-secondary { @apply border border-gray-300 bg-white text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 dark:hover:bg-gray-700; }
+  .btn-ghost { @apply text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white; }
+  .btn-danger { @apply bg-red-600 text-white hover:bg-red-700; }
+  .btn-sm { @apply h-8 px-2.5 text-[0.8125rem]; }
+  .icon-btn {
+    @apply inline-flex h-10 w-10 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900
+           dark:text-gray-400 dark:hover:bg-gray-700/70 dark:hover:text-white;
+  }
+
+  .field-label { @apply mb-1.5 block text-sm font-medium text-gray-800 dark:text-gray-200; }
+  .field-hint { @apply mt-1.5 text-xs text-gray-500 dark:text-gray-400; }
+  .field-error { @apply mt-1.5 text-xs font-medium text-red-600 dark:text-red-400; }
+  .input {
+    @apply block w-full h-10 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900 placeholder:text-gray-400
+           focus:border-primary-500 focus:outline-none focus:ring-3 focus:ring-primary-500/20
+           dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-500;
+  }
+
+  .data-table { @apply w-full text-left text-sm; }
+  .data-table thead th {
+    @apply px-5 py-2.5 text-xs font-medium text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700 whitespace-nowrap;
+  }
+  .data-table tbody td { @apply px-5 py-3 border-b border-gray-100 dark:border-gray-700/60 text-gray-700 dark:text-gray-300; }
+  .data-table tbody tr:last-child td { @apply border-b-0; }
+  .data-table tbody tr { transition: background-color 150ms ease; }
+  .data-table tbody tr:hover { @apply bg-gray-50 dark:bg-gray-700/30; }
+
+  .tabs { @apply flex gap-1 border-b border-gray-200 dark:border-gray-700; }
+  .tab {
+    @apply -mb-px border-b-2 border-transparent px-3 py-2.5 text-sm font-medium text-gray-500 hover:text-gray-900
+           dark:text-gray-400 dark:hover:text-white;
+  }
+  .tab-active { @apply border-primary-600 text-gray-900 dark:border-primary-400 dark:text-white; }
+
+  .skeleton { @apply animate-pulse rounded-md bg-gray-200/80 dark:bg-gray-700/60; }
+
+  /* Signal dot, used beside every status label (status is never colour alone). */
+  .signal-dot { @apply inline-block h-2 w-2 shrink-0 rounded-full; }
+}
+
+/* A row that changed through a live event flashes once, then settles. */
+@keyframes dp-live-flash {
+  from { background-color: color-mix(in srgb, var(--color-primary-500) 14%, transparent); }
+  to { background-color: transparent; }
+}
+.live-flash { animation: dp-live-flash 1.6s var(--ease-out-soft); }
+
+@keyframes dp-rise {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.dp-rise { animation: dp-rise 320ms var(--ease-out-soft) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+  button:not(:disabled):active, .btn:active { transform: none; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root, :root.dark { --dp-chrome: var(--dp-surface); }
+}
+
+@media (prefers-contrast: more) {
+  .panel, .input { border-color: var(--color-gray-500); }
 }

@@ -1,511 +1,377 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { SettingsService } from '../../core/services/settings.service';
 import { UserService } from '../../core/services/user.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ToastService } from '../../core/services/toast.service';
 import { ThemeService } from '../../core/services/theme.service';
+import { toAppError } from '../../core/models/problem.model';
 import { UsersAdminComponent } from './users-admin/users-admin.component';
-import { UserSettings } from '../../core/models/settings.model';
 
-type TabType = 'general' | 'security' | 'monitoring' | 'recommendations' | 'notifications' | 'users';
+type TabType = 'general' | 'monitoring' | 'recommendations' | 'notifications' | 'security' | 'users';
+
+const CATEGORIES = [
+  { value: 'SERVER_ERROR', label: 'Server errors', hint: '5xx responses from the endpoint' },
+  { value: 'DEPENDENCY', label: 'Dependencies', hint: 'Upstream services, databases, third parties' },
+  { value: 'PERFORMANCE', label: 'Performance', hint: 'Slow responses and timeouts' },
+  { value: 'NETWORK', label: 'Network', hint: 'DNS, TLS and connection failures' }
+];
+
+function passwordsMatch(group: AbstractControl): ValidationErrors | null {
+  return group.get('newPassword')?.value === group.get('confirmPassword')?.value ? null : { mismatch: true };
+}
 
 @Component({
   selector: 'app-settings',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, UsersAdminComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [ReactiveFormsModule, UsersAdminComponent],
   template: `
-    <div class="space-y-6">
-      <div>
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Workspace Settings</h1>
-        <p class="text-sm text-gray-500 dark:text-gray-400">Configure monitoring parameters, preferences, and security</p>
-      </div>
+    <header class="mb-6">
+      <h1 class="page-title">Settings</h1>
+      <p class="page-lede">Your preferences and defaults. Changes apply to your account only, unless marked as system-wide.</p>
+    </header>
 
-      <!-- Navigation Tabs -->
-      <div class="border-b border-gray-200 dark:border-gray-700">
-        <ul class="flex flex-wrap -mb-px text-sm font-medium text-center text-gray-500 dark:text-gray-400">
-          <li class="me-2">
-            <button
-              (click)="activeTab.set('general')"
-              [class]="activeTab() === 'general' ? 'text-primary-600 border-primary-600 dark:text-primary-500 dark:border-primary-500' : 'border-transparent hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300'"
-              class="inline-block p-4 border-b-2 rounded-t-lg font-semibold"
-            >
-              General
-            </button>
-          </li>
-          <li class="me-2">
-            <button
-              (click)="activeTab.set('security')"
-              [class]="activeTab() === 'security' ? 'text-primary-600 border-primary-600 dark:text-primary-500 dark:border-primary-500' : 'border-transparent hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300'"
-              class="inline-block p-4 border-b-2 rounded-t-lg font-semibold"
-            >
-              Security
-            </button>
-          </li>
-          <li class="me-2">
-            <button
-              (click)="activeTab.set('monitoring')"
-              [class]="activeTab() === 'monitoring' ? 'text-primary-600 border-primary-600 dark:text-primary-500 dark:border-primary-500' : 'border-transparent hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300'"
-              class="inline-block p-4 border-b-2 rounded-t-lg font-semibold"
-            >
-              Monitoring
-            </button>
-          </li>
-          <li class="me-2">
-            <button
-              (click)="activeTab.set('recommendations')"
-              [class]="activeTab() === 'recommendations' ? 'text-primary-600 border-primary-600 dark:text-primary-500 dark:border-primary-500' : 'border-transparent hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300'"
-              class="inline-block p-4 border-b-2 rounded-t-lg font-semibold"
-            >
-              Recommendations
-            </button>
-          </li>
-          <li class="me-2">
-            <button
-              (click)="activeTab.set('notifications')"
-              [class]="activeTab() === 'notifications' ? 'text-primary-600 border-primary-600 dark:text-primary-500 dark:border-primary-500' : 'border-transparent hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300'"
-              class="inline-block p-4 border-b-2 rounded-t-lg font-semibold"
-            >
-              Notifications
-            </button>
-          </li>
-          @if (authService.isAdmin()) {
-            <li class="me-2">
-              <button
-                (click)="activeTab.set('users')"
-                [class]="activeTab() === 'users' ? 'text-primary-600 border-primary-600 dark:text-primary-500 dark:border-primary-500' : 'border-transparent hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300'"
-                class="inline-block p-4 border-b-2 rounded-t-lg font-semibold"
-              >
-                Users &amp; Roles
-              </button>
-            </li>
-          }
-        </ul>
-      </div>
+    <div class="tabs mb-6 overflow-x-auto" role="tablist" aria-label="Settings sections">
+      @for (t of tabs(); track t.key) {
+        <button type="button" role="tab" class="tab whitespace-nowrap" [class.tab-active]="activeTab() === t.key" [attr.aria-selected]="activeTab() === t.key" (click)="activeTab.set(t.key)">{{ t.label }}</button>
+      }
+    </div>
 
-      <!-- Tab Contents -->
-      <div class="mt-4">
-        <!-- GENERAL TAB -->
-        @if (activeTab() === 'general') {
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 max-w-xl space-y-6">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Profile &amp; Display Preferences</h3>
-
-            <form [formGroup]="generalForm" (ngSubmit)="saveGeneral()" class="space-y-4">
+    <div role="tabpanel" class="max-w-2xl space-y-6">
+      @switch (activeTab()) {
+        @case ('general') {
+          <form class="panel p-6" [formGroup]="generalForm" (ngSubmit)="saveGeneral()" novalidate>
+            <h2 class="panel-title">Profile and display</h2>
+            <div class="mt-5 space-y-5">
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Display Name</label>
-                <input
-                  type="text"
-                  formControlName="displayName"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
+                <label for="displayName" class="field-label">Display name</label>
+                <input id="displayName" class="input" formControlName="displayName" maxlength="100" />
+                @if (generalForm.controls.displayName.invalid && generalForm.controls.displayName.touched) { <p class="field-error">Use 1 to 100 characters.</p> }
               </div>
-
+              <fieldset>
+                <legend class="field-label">Theme</legend>
+                <div class="inline-flex rounded-lg bg-gray-200/70 p-0.5 dark:bg-gray-800">
+                  @for (opt of themes; track opt.value) {
+                    <label class="cursor-pointer">
+                      <input type="radio" class="peer sr-only" formControlName="theme" [value]="opt.value" />
+                      <span class="block rounded-md px-4 py-1.5 text-sm font-medium text-gray-600 peer-checked:bg-white peer-checked:text-gray-900 peer-checked:shadow-[0_1px_2px_rgb(16_19_23/0.12)] peer-focus-visible:outline-2 peer-focus-visible:outline-primary-500 dark:text-gray-400 dark:peer-checked:bg-gray-700 dark:peer-checked:text-white">{{ opt.label }}</span>
+                    </label>
+                  }
+                </div>
+              </fieldset>
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Interface Theme</label>
-                <select
-                  formControlName="theme"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                >
-                  <option value="LIGHT">Light Theme</option>
-                  <option value="DARK">Dark Theme</option>
+                <label for="timezone" class="field-label">Time zone</label>
+                <select id="timezone" class="input" formControlName="timezone">
+                  @for (zone of timeZones; track zone) { <option [value]="zone">{{ zone }}</option> }
                 </select>
+                <p class="field-hint">Used for dates in emails and reports.</p>
               </div>
+            </div>
+            <div class="mt-6 flex justify-end"><button type="submit" class="btn btn-primary" [disabled]="saving() === 'general'">{{ saving() === 'general' ? 'Saving…' : 'Save' }}</button></div>
+          </form>
 
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Timezone</label>
-                <input
-                  type="text"
-                  formControlName="timezone"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
-                <p class="mt-1 text-xs text-gray-400">IANA timezone string, e.g. UTC, Europe/Paris, America/New_York</p>
+          @if (authService.isAdmin()) {
+            <form class="panel p-6" [formGroup]="systemForm" (ngSubmit)="saveSystem()" novalidate>
+              <h2 class="panel-title">System-wide limits</h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Apply to every account. Only administrators see this.</p>
+              <div class="mt-5 grid gap-5 sm:grid-cols-2">
+                @for (f of systemFields; track f.key) {
+                  <div>
+                    <label class="field-label" [for]="'sys-' + f.key">{{ f.label }}</label>
+                    <input class="input tabular" type="number" [id]="'sys-' + f.key" [formControlName]="f.key" [min]="f.min" [attr.max]="f.max" />
+                    <p class="field-hint">{{ f.max ? f.min + ' to ' + f.max + ' ' + f.unit : 'At least ' + f.min + ' day' }}</p>
+                  </div>
+                }
               </div>
-
-              <button
-                type="submit"
-                [disabled]="generalForm.invalid || isSaving()"
-                class="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:ring-4 focus:ring-primary-300 disabled:opacity-50"
-              >
-                Save General Preferences
-              </button>
+              @if (systemForm.invalid && systemForm.touched) { <p class="field-error">Each value must stay within the range shown under it.</p> }
+              <div class="mt-6 flex justify-end"><button type="submit" class="btn btn-primary" [disabled]="saving() === 'system'">{{ saving() === 'system' ? 'Saving…' : 'Save system limits' }}</button></div>
             </form>
-          </div>
+          }
         }
 
-        <!-- SECURITY TAB -->
-        @if (activeTab() === 'security') {
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 max-w-xl space-y-6">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Change Account Password</h3>
-
-            <form [formGroup]="passwordForm" (ngSubmit)="savePassword()" class="space-y-4">
+        @case ('monitoring') {
+          <form class="panel p-6" [formGroup]="monitoringForm" (ngSubmit)="saveMonitoring()" novalidate>
+            <h2 class="panel-title">Defaults for new monitors</h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Pre-filled when you add a monitor. Existing monitors keep their own values.</p>
+            <div class="mt-5 grid gap-5 sm:grid-cols-2">
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Current Password</label>
-                <input
-                  type="password"
-                  formControlName="currentPassword"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
+                <label for="defaultIntervalSeconds" class="field-label">Check every (seconds)</label>
+                <input id="defaultIntervalSeconds" type="number" class="input tabular" formControlName="defaultIntervalSeconds" min="10" max="86400" />
               </div>
-
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">New Password</label>
-                <input
-                  type="password"
-                  formControlName="newPassword"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
-                <p class="mt-1 text-xs text-gray-400">Min 12 chars, letters + digits. Changing password revokes active sessions.</p>
+                <label for="requestTimeoutMs" class="field-label">Timeout (ms)</label>
+                <input id="requestTimeoutMs" type="number" class="input tabular" formControlName="requestTimeoutMs" min="1000" max="30000" />
               </div>
-
               <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Confirm New Password</label>
-                <input
-                  type="password"
-                  formControlName="confirmPassword"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
+                <label for="failureThreshold" class="field-label">Mark down after (failed checks)</label>
+                <input id="failureThreshold" type="number" class="input tabular" formControlName="failureThreshold" min="1" max="10" />
               </div>
-
-              <button
-                type="submit"
-                [disabled]="passwordForm.invalid || isSaving()"
-                class="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:ring-4 focus:ring-primary-300 disabled:opacity-50"
-              >
-                Update Password
-              </button>
-            </form>
-          </div>
+              <div>
+                <label for="latencyThresholdMs" class="field-label">Degraded above (ms)</label>
+                <input id="latencyThresholdMs" type="number" class="input tabular" formControlName="latencyThresholdMs" min="100" max="60000" />
+              </div>
+            </div>
+            @if (monitoringForm.invalid && monitoringForm.touched) {
+              <p class="field-error">Interval 10 to 86400 s, timeout 1000 to 30000 ms, threshold 1 to 10, latency 100 to 60000 ms.</p>
+            }
+            <label class="mt-5 flex items-start gap-3 text-sm">
+              <input type="checkbox" class="mt-0.5 h-4 w-4 rounded accent-primary-600" formControlName="automaticMonitoringEnabled" />
+              <span><span class="font-medium text-gray-800 dark:text-gray-200">Run checks automatically</span>
+                <span class="block text-gray-500 dark:text-gray-400">Turn off to pause checking for all of your monitors at once.</span></span>
+            </label>
+            <div class="mt-6 flex justify-end"><button type="submit" class="btn btn-primary" [disabled]="saving() === 'monitoring'">{{ saving() === 'monitoring' ? 'Saving…' : 'Save' }}</button></div>
+          </form>
         }
 
-        <!-- MONITORING TAB -->
-        @if (activeTab() === 'monitoring') {
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 max-w-xl space-y-6">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Default Monitoring Parameters</h3>
-            <p class="text-sm text-gray-500 dark:text-gray-400">These values populate new monitors by default</p>
-
-            <form [formGroup]="monitoringForm" (ngSubmit)="saveMonitoring()" class="space-y-4">
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Default Interval (seconds)</label>
-                <input
-                  type="number"
-                  formControlName="defaultIntervalSeconds"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
+        @case ('recommendations') {
+          <form class="panel p-6" (ngSubmit)="saveRecommendations()">
+            <h2 class="panel-title">Suggested next steps</h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Incidents can include checks to run, matched to their cause.</p>
+            <label class="mt-5 flex items-start gap-3 text-sm">
+              <input type="checkbox" class="mt-0.5 h-4 w-4 rounded accent-primary-600" [checked]="recsEnabled()" (change)="recsEnabled.set($any($event.target).checked)" />
+              <span class="font-medium text-gray-800 dark:text-gray-200">Show recommendations on incidents</span>
+            </label>
+            <fieldset class="mt-5" [disabled]="!recsEnabled()" [class.opacity-50]="!recsEnabled()">
+              <legend class="field-label">Categories</legend>
+              <div class="space-y-3">
+                @for (c of categories; track c.value) {
+                  <label class="flex items-start gap-3 text-sm">
+                    <input type="checkbox" class="mt-0.5 h-4 w-4 rounded accent-primary-600" [checked]="recsCategories().includes(c.value)" (change)="toggleCategory(c.value, $any($event.target).checked)" />
+                    <span><span class="text-gray-800 dark:text-gray-200">{{ c.label }}</span><span class="block text-gray-500 dark:text-gray-400">{{ c.hint }}</span></span>
+                  </label>
+                }
               </div>
-
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">HTTP Timeout (ms)</label>
-                <input
-                  type="number"
-                  formControlName="requestTimeoutMs"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Failure Threshold (consecutive checks)</label>
-                <input
-                  type="number"
-                  formControlName="failureThreshold"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Latency Degradation Threshold (ms)</label>
-                <input
-                  type="number"
-                  formControlName="latencyThresholdMs"
-                  class="mt-1 bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
-              </div>
-
-              <div class="flex items-center gap-3 pt-2">
-                <input
-                  id="autoMonitoring"
-                  type="checkbox"
-                  formControlName="automaticMonitoringEnabled"
-                  class="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
-                />
-                <label for="autoMonitoring" class="text-sm font-medium text-gray-900 dark:text-gray-300">
-                  Global Automatic Monitoring Enabled (pausing halts all checks for your account)
-                </label>
-              </div>
-
-              <button
-                type="submit"
-                [disabled]="monitoringForm.invalid || isSaving()"
-                class="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:ring-4 focus:ring-primary-300 disabled:opacity-50"
-              >
-                Save Monitoring Settings
-              </button>
-            </form>
-          </div>
+            </fieldset>
+            @if (recsEnabled() && recsCategories().length === 0) { <p class="field-error">Choose at least one category, or turn recommendations off.</p> }
+            <div class="mt-6 flex justify-end">
+              <button type="submit" class="btn btn-primary" [disabled]="saving() === 'recommendations' || (recsEnabled() && recsCategories().length === 0)">{{ saving() === 'recommendations' ? 'Saving…' : 'Save' }}</button>
+            </div>
+          </form>
         }
 
-        <!-- RECOMMENDATIONS TAB -->
-        @if (activeTab() === 'recommendations') {
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 max-w-xl space-y-6">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Remediation Recommendations</h3>
-            <p class="text-sm text-gray-500 dark:text-gray-400">Control suggestion engine behavior for active incidents</p>
-
-            <form [formGroup]="recommendationsForm" (ngSubmit)="saveRecommendations()" class="space-y-4">
-              <div class="flex items-center gap-3">
-                <input
-                  id="recsEnabled"
-                  type="checkbox"
-                  formControlName="enabled"
-                  class="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500"
-                />
-                <label for="recsEnabled" class="text-sm font-medium text-gray-900 dark:text-gray-300">
-                  Enable Actionable Incident Recommendations
-                </label>
-              </div>
-
-              <button
-                type="submit"
-                [disabled]="isSaving()"
-                class="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:ring-4 focus:ring-primary-300 disabled:opacity-50"
-              >
-                Save Recommendation Settings
-              </button>
-            </form>
-          </div>
+        @case ('notifications') {
+          <form class="panel p-6" [formGroup]="notificationsForm" (ngSubmit)="saveNotifications()">
+            <h2 class="panel-title">How you're notified</h2>
+            <div class="mt-5 space-y-4">
+              <label class="flex items-start gap-3 text-sm">
+                <input type="checkbox" class="mt-0.5 h-4 w-4 rounded accent-primary-600" formControlName="inApp" />
+                <span><span class="font-medium text-gray-800 dark:text-gray-200">In the app</span><span class="block text-gray-500 dark:text-gray-400">The bell in the top bar and the Notifications page.</span></span>
+              </label>
+              <label class="flex items-start gap-3 text-sm">
+                <input type="checkbox" class="mt-0.5 h-4 w-4 rounded accent-primary-600" formControlName="email" />
+                <span><span class="font-medium text-gray-800 dark:text-gray-200">By email</span><span class="block text-gray-500 dark:text-gray-400">Sent to {{ authService.currentUser()?.email }}. Requires the server's email delivery to be configured.</span></span>
+              </label>
+            </div>
+            <div class="mt-6 flex justify-end"><button type="submit" class="btn btn-primary" [disabled]="saving() === 'notifications'">{{ saving() === 'notifications' ? 'Saving…' : 'Save' }}</button></div>
+          </form>
         }
 
-        <!-- NOTIFICATIONS TAB -->
-        @if (activeTab() === 'notifications') {
-          <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 max-w-xl space-y-6">
-            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Notification Channels</h3>
-            <p class="text-sm text-gray-500 dark:text-gray-400">Select how alerts and incident updates reach you</p>
-
-            <form [formGroup]="notificationsForm" (ngSubmit)="saveNotifications()" class="space-y-4">
-              <div class="flex items-center gap-3">
-                <input
-                  id="inAppNotifs"
-                  type="checkbox"
-                  formControlName="inApp"
-                  class="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500"
-                />
-                <label for="inAppNotifs" class="text-sm font-medium text-gray-900 dark:text-gray-300">
-                  In-App Notification Feed &amp; Header Bell
-                </label>
+        @case ('security') {
+          <form class="panel p-6" [formGroup]="passwordForm" (ngSubmit)="savePassword()" novalidate>
+            <h2 class="panel-title">Change password</h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">You'll stay signed in here; other sessions are signed out.</p>
+            <div class="mt-5 space-y-5">
+              <div>
+                <label for="currentPassword" class="field-label">Current password</label>
+                <input id="currentPassword" type="password" class="input" formControlName="currentPassword" autocomplete="current-password" />
               </div>
-
-              <div class="flex items-center gap-3">
-                <input
-                  id="emailNotifs"
-                  type="checkbox"
-                  formControlName="email"
-                  class="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500"
-                />
-                <label for="emailNotifs" class="text-sm font-medium text-gray-900 dark:text-gray-300">
-                  Email Alerts (sent to registered account email)
-                </label>
+              <div>
+                <label for="newPassword" class="field-label">New password</label>
+                <input id="newPassword" type="password" class="input" formControlName="newPassword" autocomplete="new-password" aria-describedby="pw-hint" />
+                <p id="pw-hint" class="field-hint" [class.text-red-600!]="passwordForm.controls.newPassword.invalid && passwordForm.controls.newPassword.touched">At least 12 characters, with a letter and a digit.</p>
               </div>
-
-              <button
-                type="submit"
-                [disabled]="isSaving()"
-                class="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 focus:ring-4 focus:ring-primary-300 disabled:opacity-50"
-              >
-                Save Notification Preferences
-              </button>
-            </form>
-          </div>
+              <div>
+                <label for="confirmPassword" class="field-label">Confirm new password</label>
+                <input id="confirmPassword" type="password" class="input" formControlName="confirmPassword" autocomplete="new-password" />
+                @if (passwordForm.hasError('mismatch') && passwordForm.controls.confirmPassword.touched) { <p class="field-error">The two passwords don't match.</p> }
+              </div>
+              @if (passwordError()) { <p class="field-error" role="alert">{{ passwordError() }}</p> }
+            </div>
+            <div class="mt-6 flex justify-end"><button type="submit" class="btn btn-primary" [disabled]="saving() === 'security'">{{ saving() === 'security' ? 'Saving…' : 'Change password' }}</button></div>
+          </form>
         }
 
-        <!-- USERS & ROLES TAB (ADMIN) -->
-        @if (activeTab() === 'users' && authService.isAdmin()) {
-          <app-users-admin></app-users-admin>
+        @case ('users') {
+          @if (authService.isAdmin()) { <div class="max-w-none"><app-users-admin></app-users-admin></div> }
         }
-      </div>
+      }
     </div>
   `
 })
 export class SettingsComponent implements OnInit {
-  private fb = inject(FormBuilder);
-  private settingsService = inject(SettingsService);
-  private userService = inject(UserService);
+  private readonly settingsService = inject(SettingsService);
+  private readonly userService = inject(UserService);
   readonly authService = inject(AuthService);
-  private toastService = inject(ToastService);
-  private themeService = inject(ThemeService);
+  private readonly toastService = inject(ToastService);
+  private readonly themeService = inject(ThemeService);
 
   readonly activeTab = signal<TabType>('general');
-  readonly isSaving = signal(false);
+  readonly saving = signal<TabType | 'system' | null>(null);
+  readonly passwordError = signal<string | null>(null);
+  readonly recsEnabled = signal(true);
+  readonly recsCategories = signal<string[]>([]);
 
-  readonly generalForm = this.fb.group({
-    displayName: ['', [Validators.required, Validators.minLength(2)]],
-    theme: ['LIGHT', [Validators.required]],
-    timezone: ['UTC', [Validators.required]]
-  });
+  readonly categories = CATEGORIES;
+  readonly themes = [{ value: 'LIGHT', label: 'Light' }, { value: 'DARK', label: 'Dark' }];
+  readonly timeZones: string[] = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['UTC'];
+  readonly systemFields = [
+    { key: 'minCheckIntervalSeconds', label: 'Shortest check interval', min: 10, max: 3600, unit: 'seconds' },
+    { key: 'retentionCheckResultsDays', label: 'Keep raw checks', min: 1, max: null, unit: 'days' },
+    { key: 'retentionAggregatesDays', label: 'Keep hourly aggregates', min: 1, max: null, unit: 'days' },
+    { key: 'retentionClosedIncidentsDays', label: 'Keep resolved incidents', min: 1, max: null, unit: 'days' },
+    { key: 'retentionNotificationsDays', label: 'Keep notifications', min: 1, max: null, unit: 'days' }
+  ] as const;
 
-  readonly passwordForm = this.fb.group({
-    currentPassword: ['', [Validators.required]],
-    newPassword: ['', [Validators.required, Validators.minLength(12), Validators.pattern(/^(?=.*[A-Za-z])(?=.*\d).+$/)]],
-    confirmPassword: ['', [Validators.required]]
-  });
-
-  readonly monitoringForm = this.fb.group({
-    defaultIntervalSeconds: [60, [Validators.required, Validators.min(10), Validators.max(86400)]],
-    requestTimeoutMs: [10000, [Validators.required, Validators.min(1000), Validators.max(30000)]],
-    failureThreshold: [3, [Validators.required, Validators.min(1), Validators.max(10)]],
-    latencyThresholdMs: [1000, [Validators.required, Validators.min(100), Validators.max(60000)]],
-    automaticMonitoringEnabled: [true]
-  });
-
-  readonly recommendationsForm = this.fb.group({
-    enabled: [true]
-  });
-
-  readonly notificationsForm = this.fb.group({
-    inApp: [true],
-    email: [false]
-  });
-
-  ngOnInit(): void {
-    this.loadSettings();
+  tabs() {
+    const tabs: { key: TabType; label: string }[] = [
+      { key: 'general', label: 'General' },
+      { key: 'monitoring', label: 'Monitoring' },
+      { key: 'recommendations', label: 'Recommendations' },
+      { key: 'notifications', label: 'Notifications' },
+      { key: 'security', label: 'Security' }
+    ];
+    if (this.authService.isAdmin()) tabs.push({ key: 'users', label: 'Users and roles' });
+    return tabs;
   }
 
-  loadSettings(): void {
+  readonly generalForm = new FormGroup({
+    displayName: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.maxLength(100)] }),
+    theme: new FormControl<'LIGHT' | 'DARK'>('LIGHT', { nonNullable: true }),
+    timezone: new FormControl('UTC', { nonNullable: true, validators: [Validators.required] })
+  });
+
+  readonly systemForm = new FormGroup({
+    minCheckIntervalSeconds: new FormControl(30, { nonNullable: true, validators: [Validators.required, Validators.min(10), Validators.max(3600)] }),
+    retentionCheckResultsDays: new FormControl(30, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
+    retentionAggregatesDays: new FormControl(365, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
+    retentionClosedIncidentsDays: new FormControl(365, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
+    retentionNotificationsDays: new FormControl(90, { nonNullable: true, validators: [Validators.required, Validators.min(1)] })
+  });
+
+  readonly monitoringForm = new FormGroup({
+    defaultIntervalSeconds: new FormControl(60, { nonNullable: true, validators: [Validators.required, Validators.min(10), Validators.max(86400)] }),
+    requestTimeoutMs: new FormControl(10000, { nonNullable: true, validators: [Validators.required, Validators.min(1000), Validators.max(30000)] }),
+    failureThreshold: new FormControl(3, { nonNullable: true, validators: [Validators.required, Validators.min(1), Validators.max(10)] }),
+    latencyThresholdMs: new FormControl(1000, { nonNullable: true, validators: [Validators.required, Validators.min(100), Validators.max(60000)] }),
+    automaticMonitoringEnabled: new FormControl(true, { nonNullable: true })
+  });
+
+  readonly notificationsForm = new FormGroup({
+    inApp: new FormControl(true, { nonNullable: true }),
+    email: new FormControl(false, { nonNullable: true })
+  });
+
+  readonly passwordForm = new FormGroup({
+    currentPassword: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+    newPassword: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.minLength(12), Validators.pattern(/^(?=.*[A-Za-z])(?=.*\d).+$/)] }),
+    confirmPassword: new FormControl('', { nonNullable: true, validators: [Validators.required] })
+  }, { validators: [passwordsMatch] });
+
+  ngOnInit(): void {
     const user = this.authService.currentUser();
-    if (user) {
-      this.generalForm.patchValue({ displayName: user.displayName });
-    }
+    if (user) this.generalForm.patchValue({ displayName: user.displayName });
 
     this.settingsService.getUserSettings().subscribe({
-      next: (s) => {
-        this.generalForm.patchValue({
-          theme: s.general.theme,
-          timezone: s.general.timezone
-        });
-        this.monitoringForm.patchValue({
-          defaultIntervalSeconds: s.monitoring.defaultIntervalSeconds,
-          requestTimeoutMs: s.monitoring.requestTimeoutMs,
-          failureThreshold: s.monitoring.failureThreshold,
-          latencyThresholdMs: s.monitoring.latencyThresholdMs,
-          automaticMonitoringEnabled: s.monitoring.automaticMonitoringEnabled
-        });
-        this.recommendationsForm.patchValue({
-          enabled: s.recommendations.enabled
-        });
-        this.notificationsForm.patchValue({
-          inApp: s.notifications.inApp,
-          email: s.notifications.email
-        });
+      next: s => {
+        this.generalForm.patchValue({ theme: s.general.theme, timezone: s.general.timezone });
+        this.monitoringForm.patchValue(s.monitoring);
+        this.recsEnabled.set(s.recommendations.enabled);
+        this.recsCategories.set([...s.recommendations.categories]);
+        this.notificationsForm.patchValue(s.notifications);
       },
-      error: () => {}
+      error: () => undefined
     });
+
+    if (this.authService.isAdmin()) {
+      this.settingsService.getSystemSettings().subscribe({ next: s => this.systemForm.patchValue(s), error: () => undefined });
+    }
+  }
+
+  toggleCategory(value: string, checked: boolean): void {
+    this.recsCategories.update(list => (checked ? [...new Set([...list, value])] : list.filter(c => c !== value)));
   }
 
   saveGeneral(): void {
+    this.generalForm.markAllAsTouched();
     if (this.generalForm.invalid) return;
-    this.isSaving.set(true);
+    this.saving.set('general');
     const { displayName, theme, timezone } = this.generalForm.getRawValue();
-
-    this.userService.updateProfile(displayName!).subscribe({
-      next: (updatedUser) => {
+    this.userService.updateProfile(displayName.trim()).subscribe({
+      next: updatedUser => {
         this.authService.currentUser.set(updatedUser);
-        this.settingsService.updateGeneral({ theme: theme as 'LIGHT' | 'DARK', timezone: timezone! }).subscribe({
+        this.settingsService.updateGeneral({ theme, timezone }).subscribe({
           next: () => {
-            this.themeService.setTheme(theme === 'DARK' ? 'dark' : 'light');
-            this.isSaving.set(false);
-            this.toastService.success('General preferences updated');
+            this.themeService.applyServerTheme(theme);
+            this.done('Preferences saved');
           },
-          error: (err) => {
-            this.isSaving.set(false);
-            this.toastService.error(err?.error?.detail || 'Failed to update preferences');
-          }
+          error: () => this.saving.set(null)
         });
       },
-      error: (err) => {
-        this.isSaving.set(false);
-        this.toastService.error(err?.error?.detail || 'Failed to update profile');
-      }
+      error: () => this.saving.set(null)
     });
   }
 
-  savePassword(): void {
-    if (this.passwordForm.invalid) return;
-    const { currentPassword, newPassword, confirmPassword } = this.passwordForm.getRawValue();
-    if (newPassword !== confirmPassword) {
-      this.toastService.error('New passwords do not match');
-      return;
-    }
-
-    this.isSaving.set(true);
-    this.userService.changePassword(currentPassword!, newPassword!).subscribe({
-      next: () => {
-        this.isSaving.set(false);
-        this.passwordForm.reset();
-        this.toastService.success('Password changed successfully');
+  saveSystem(): void {
+    this.systemForm.markAllAsTouched();
+    if (this.systemForm.invalid) return;
+    this.saving.set('system');
+    this.settingsService.updateSystemSettings(this.systemForm.getRawValue()).subscribe({
+      next: s => {
+        this.systemForm.patchValue(s);
+        this.done('System limits saved');
       },
-      error: (err) => {
-        this.isSaving.set(false);
-        this.toastService.error(err?.error?.detail || 'Failed to change password');
-      }
+      error: () => this.saving.set(null)
     });
   }
 
   saveMonitoring(): void {
+    this.monitoringForm.markAllAsTouched();
     if (this.monitoringForm.invalid) return;
-    this.isSaving.set(true);
-    const val = this.monitoringForm.getRawValue();
-
-    this.settingsService.updateMonitoring({
-      defaultIntervalSeconds: Number(val.defaultIntervalSeconds),
-      requestTimeoutMs: Number(val.requestTimeoutMs),
-      failureThreshold: Number(val.failureThreshold),
-      latencyThresholdMs: Number(val.latencyThresholdMs),
-      automaticMonitoringEnabled: !!val.automaticMonitoringEnabled
-    }).subscribe({
-      next: () => {
-        this.isSaving.set(false);
-        this.toastService.success('Monitoring settings saved');
-      },
-      error: (err) => {
-        this.isSaving.set(false);
-        this.toastService.error(err?.error?.detail || 'Failed to update monitoring settings');
-      }
+    this.saving.set('monitoring');
+    this.settingsService.updateMonitoring(this.monitoringForm.getRawValue()).subscribe({
+      next: () => this.done('Monitoring defaults saved'),
+      error: () => this.saving.set(null)
     });
   }
 
   saveRecommendations(): void {
-    this.isSaving.set(true);
-    const val = this.recommendationsForm.getRawValue();
-
-    this.settingsService.updateRecommendations({
-      enabled: !!val.enabled,
-      categories: ['SERVER_ERROR', 'DEPENDENCY', 'PERFORMANCE', 'NETWORK']
-    }).subscribe({
-      next: () => {
-        this.isSaving.set(false);
-        this.toastService.success('Recommendation settings saved');
-      },
-      error: (err) => {
-        this.isSaving.set(false);
-        this.toastService.error(err?.error?.detail || 'Failed to update recommendations');
-      }
+    this.saving.set('recommendations');
+    this.settingsService.updateRecommendations({ enabled: this.recsEnabled(), categories: this.recsCategories() }).subscribe({
+      next: () => this.done('Recommendation settings saved'),
+      error: () => this.saving.set(null)
     });
   }
 
   saveNotifications(): void {
-    this.isSaving.set(true);
-    const val = this.notificationsForm.getRawValue();
+    this.saving.set('notifications');
+    this.settingsService.updateNotifications(this.notificationsForm.getRawValue()).subscribe({
+      next: () => this.done('Notification settings saved'),
+      error: () => this.saving.set(null)
+    });
+  }
 
-    this.settingsService.updateNotifications({
-      inApp: !!val.inApp,
-      email: !!val.email
-    }).subscribe({
+  savePassword(): void {
+    this.passwordForm.markAllAsTouched();
+    this.passwordError.set(null);
+    if (this.passwordForm.invalid) return;
+    this.saving.set('security');
+    const { currentPassword, newPassword } = this.passwordForm.getRawValue();
+    this.userService.changePassword(currentPassword, newPassword).subscribe({
       next: () => {
-        this.isSaving.set(false);
-        this.toastService.success('Notification settings saved');
+        this.passwordForm.reset();
+        this.done('Password changed');
       },
-      error: (err) => {
-        this.isSaving.set(false);
-        this.toastService.error(err?.error?.detail || 'Failed to update notifications');
+      error: err => {
+        this.saving.set(null);
+        const e = toAppError(err);
+        this.passwordError.set(e.fieldErrors[0]?.message ?? e.message);
       }
     });
+  }
+
+  private done(message: string): void {
+    this.saving.set(null);
+    this.toastService.success(message);
   }
 }

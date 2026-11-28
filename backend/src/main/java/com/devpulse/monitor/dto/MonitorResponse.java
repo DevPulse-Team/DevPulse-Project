@@ -30,7 +30,8 @@ public record MonitorResponse(
         String lastErrorType,
         Instant nextCheckAt,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Long version
 ) {
     public static MonitorResponse from(Monitor m) {
         return new MonitorResponse(
@@ -56,7 +57,8 @@ public record MonitorResponse(
                 m.getLastErrorType(),
                 m.getNextCheckAt(),
                 m.getCreatedAt(),
-                m.getUpdatedAt()
+                m.getUpdatedAt(),
+                m.getVersion()
         );
     }
 }

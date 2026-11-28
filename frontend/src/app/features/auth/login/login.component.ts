@@ -1,98 +1,66 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, ActivatedRoute } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
-import { ToastService } from '../../../core/services/toast.service';
 
 @Component({
   selector: 'app-login',
   standalone: true,
   imports: [CommonModule, ReactiveFormsModule],
   template: `
-    <div class="min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      <div class="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        <div class="inline-flex w-12 h-12 rounded-xl bg-primary-600 items-center justify-center text-white font-bold text-2xl shadow-md mb-3">
-          D
+    <main class="flex min-h-screen items-center justify-center px-5 py-12">
+      <div class="w-full max-w-[22rem]">
+        <div class="mb-8 flex items-center gap-2.5">
+          <svg class="h-8 w-8" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" class="fill-primary-600 dark:fill-primary-500"/>
+            <path d="M5 17h6l2.5-6 4 11 3-8 1.5 3H27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="text-lg font-semibold text-gray-900 dark:text-white" style="letter-spacing:-0.02em">DevPulse</span>
         </div>
-        <h2 class="text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight">
-          Dev<span class="text-primary-600 dark:text-primary-500">Pulse</span>
-        </h2>
-        <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
-          Sign in to your external monitoring workspace
+
+        <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">Sign in</h1>
+        <p class="mt-1.5 text-sm text-gray-600 dark:text-gray-400">Use the email your administrator invited.</p>
+
+        @if (errorMessage()) {
+          <div class="mt-6 flex gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200" role="alert">
+            <span class="signal-dot mt-1.5 bg-red-500" aria-hidden="true"></span>{{ errorMessage() }}
+          </div>
+        }
+
+        <form [formGroup]="loginForm" (ngSubmit)="onSubmit()" class="mt-6 space-y-4" novalidate>
+          <div>
+            <label for="email" class="field-label">Email</label>
+            <input id="email" type="email" formControlName="email" autocomplete="email" class="input" placeholder="you@company.com"
+                   [attr.aria-invalid]="loginForm.get('email')?.touched && loginForm.get('email')?.invalid" aria-describedby="email-error" />
+            @if (loginForm.get('email')?.touched && loginForm.get('email')?.invalid) {
+              <p id="email-error" class="field-error">Enter the email address you were invited with.</p>
+            }
+          </div>
+          <div>
+            <label for="password" class="field-label">Password</label>
+            <input id="password" type="password" formControlName="password" autocomplete="current-password" class="input"
+                   [attr.aria-invalid]="loginForm.get('password')?.touched && loginForm.get('password')?.invalid" aria-describedby="password-error" />
+            @if (loginForm.get('password')?.touched && loginForm.get('password')?.invalid) {
+              <p id="password-error" class="field-error">Enter your password.</p>
+            }
+          </div>
+          <button type="submit" [disabled]="loginForm.invalid || isLoading()" class="btn btn-primary h-10 w-full">
+            {{ isLoading() ? 'Signing in…' : 'Sign in' }}
+          </button>
+        </form>
+
+        <p class="mt-8 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+          New accounts are created by invitation. If you need access, ask an administrator to invite you.
         </p>
       </div>
-
-      <div class="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div class="bg-white dark:bg-gray-800 py-8 px-4 shadow sm:rounded-lg sm:px-10 border border-gray-200 dark:border-gray-700">
-          @if (errorMessage()) {
-            <div class="mb-4 p-4 text-sm text-red-800 rounded-lg bg-red-50 dark:bg-gray-700 dark:text-red-400 border border-red-200 dark:border-red-800" role="alert">
-              {{ errorMessage() }}
-            </div>
-          }
-
-          <form [formGroup]="loginForm" (ngSubmit)="onSubmit()" class="space-y-6">
-            <div>
-              <label for="email" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Email address</label>
-              <div class="mt-1">
-                <input
-                  id="email"
-                  type="email"
-                  formControlName="email"
-                  autocomplete="email"
-                  class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white"
-                  placeholder="name@company.com"
-                />
-              </div>
-              @if (loginForm.get('email')?.touched && loginForm.get('email')?.invalid) {
-                <p class="mt-1 text-xs text-red-600 dark:text-red-400">Please provide a valid email address.</p>
-              }
-            </div>
-
-            <div>
-              <label for="password" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Password</label>
-              <div class="mt-1">
-                <input
-                  id="password"
-                  type="password"
-                  formControlName="password"
-                  autocomplete="current-password"
-                  class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-700 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white"
-                  placeholder="••••••••••••"
-                />
-              </div>
-              @if (loginForm.get('password')?.touched && loginForm.get('password')?.invalid) {
-                <p class="mt-1 text-xs text-red-600 dark:text-red-400">Password is required.</p>
-              }
-            </div>
-
-            <div>
-              <button
-                type="submit"
-                [disabled]="loginForm.invalid || isLoading()"
-                class="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-4 focus:ring-primary-300 disabled:opacity-50 transition-colors"
-              >
-                @if (isLoading()) {
-                  <span class="inline-block animate-spin mr-2">&#9696;</span> Signing in...
-                } @else {
-                  Sign in
-                }
-              </button>
-            </div>
-          </form>
-
-          <div class="mt-6 text-center text-xs text-gray-500 dark:text-gray-400">
-            Registration is by invitation only. Contact an administrator to receive an onboarding link.
-          </div>
-        </div>
-      </div>
-    </div>
-  `
+    </main>
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class LoginComponent {
   private fb = inject(FormBuilder);
   private authService = inject(AuthService);
-  private toastService = inject(ToastService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
 
@@ -114,7 +82,6 @@ export class LoginComponent {
     this.authService.login({ email: email!, password: password! }).subscribe({
       next: () => {
         this.isLoading.set(false);
-        this.toastService.success('Signed in successfully');
         const returnUrl = this.route.snapshot.queryParams['returnUrl'] || '/dashboard';
         this.router.navigateByUrl(returnUrl);
       },

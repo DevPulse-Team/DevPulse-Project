@@ -51,7 +51,7 @@ public class RealtimeEventListener {
                         outcome.httpStatus(),
                         outcome.errorType()
                 );
-                realtimePublisher.publishMonitorEvent(
+                realtimePublisher.sendMonitorEventNow(
                         ownerId,
                         RealtimeEvent.of(RealtimeEventType.METRIC_UPDATED, metricPayload)
                 );
@@ -69,7 +69,7 @@ public class RealtimeEventListener {
                         change.httpStatus(),
                         change.changedAt()
                 );
-                realtimePublisher.publishMonitorEvent(
+                realtimePublisher.sendMonitorEventNow(
                         change.ownerId(),
                         RealtimeEvent.of(RealtimeEventType.MONITOR_STATUS_CHANGED, statusPayload)
                 );

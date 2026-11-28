@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
+import { Router, provideRouter } from '@angular/router';
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { App } from './app';
 import { ThemeService } from './core/services/theme.service';
@@ -25,29 +26,41 @@ describe('DevPulse Frontend Tests', () => {
         imports: [App, StatusBadgeComponent],
         providers: [
           provideRouter([]),
+          provideHttpClient(),
+          provideHttpClientTesting(),
           ThemeService,
           ToastService
         ]
       }).compileComponents();
     });
 
-    it('should create the App root component', () => {
+    it('should create the App root component with the toast region', () => {
       const fixture = TestBed.createComponent(App);
-      const app = fixture.componentInstance;
-      expect(app).toBeTruthy();
-      expect(app.title).toBe('DevPulse');
+      fixture.detectChanges();
+      expect(fixture.componentInstance).toBeTruthy();
+      expect(fixture.nativeElement.querySelector('app-toast-container')).toBeTruthy();
     });
 
-    it('should toggle theme between light and dark', () => {
+    it('should toggle theme, apply the dark class and persist the choice to the user settings', () => {
       const themeService = TestBed.inject(ThemeService);
+      const http = TestBed.inject(HttpTestingController);
       themeService.setTheme('light');
       expect(themeService.isDarkMode()).toBe(false);
 
       themeService.toggleTheme();
       expect(themeService.isDarkMode()).toBe(true);
+      expect(document.documentElement.classList.contains('dark')).toBe(true);
+      expect(localStorage.getItem(ThemeService.STORAGE_KEY)).toBe('DARK');
 
-      themeService.toggleTheme();
-      expect(themeService.isDarkMode()).toBe(false);
+      http.expectOne('/api/v1/settings/me').flush({ general: { theme: 'LIGHT', timezone: 'Europe/Paris' } });
+      const put = http.expectOne('/api/v1/settings/me/general');
+      expect(put.request.method).toBe('PUT');
+      expect(put.request.body).toEqual({ theme: 'DARK', timezone: 'Europe/Paris' });
+      put.flush({ theme: 'DARK', timezone: 'Europe/Paris' });
+
+      themeService.setTheme('light');
+      expect(document.documentElement.classList.contains('dark')).toBe(false);
+      http.verify();
     });
 
     it('should add and dismiss toasts via ToastService', () => {
@@ -62,19 +75,17 @@ describe('DevPulse Frontend Tests', () => {
       expect(toastService.toasts().length).toBe(0);
     });
 
-    it('should render correct badge colors for each status', () => {
+    it('should render a text label, a glyph and the signal tone for each status', () => {
       const fixture = TestBed.createComponent(StatusBadgeComponent);
-      fixture.componentRef.setInput('status', 'UP');
-      fixture.detectChanges();
-      expect(fixture.componentInstance.badgeClass).toContain('bg-green-100');
-
-      fixture.componentRef.setInput('status', 'DOWN');
-      fixture.detectChanges();
-      expect(fixture.componentInstance.badgeClass).toContain('bg-red-100');
-
-      fixture.componentRef.setInput('status', 'DEGRADED');
-      fixture.detectChanges();
-      expect(fixture.componentInstance.badgeClass).toContain('bg-yellow-100');
+      const cases: [string, string, string][] = [['UP', 'Up', 'text-green-700'], ['DOWN', 'Down', 'text-red-700'], ['DEGRADED', 'Degraded', 'text-amber-700']];
+      for (const [status, label, tone] of cases) {
+        fixture.componentRef.setInput('status', status);
+        fixture.detectChanges();
+        const badge: HTMLElement = fixture.nativeElement.querySelector('span');
+        expect(badge.textContent?.trim()).toBe(label);
+        expect(badge.className).toContain(tone);
+        expect(badge.querySelector('svg')).toBeTruthy();
+      }
     });
   });
 
@@ -658,8 +669,20 @@ describe('DevPulse Frontend Tests', () => {
       const fixture = TestBed.createComponent(AnalyticsComponent);
       const component = fixture.componentInstance;
       expect(component).toBeTruthy();
-      expect(component.selectedRange).toBe('24h');
-      expect(component.selectedMonitorId).toBe('');
+      expect(component.range()).toBe('24h');
+      expect(component.monitorId()).toBe('');
+    });
+
+    it('should never present missing data as 100% uptime or 0% errors', () => {
+      const fixture = TestBed.createComponent(AnalyticsComponent);
+      fixture.componentInstance.summary.set({
+        totalMonitors: 1, up: 0, down: 0, degraded: 0, unknown: 1, globalUptimePct: null, activeIncidents: 0,
+        checksCount: 0, avgLatencyMs: null, p50LatencyMs: null, p95LatencyMs: null, p99LatencyMs: null, errorRatePct: null
+      });
+      const values = fixture.componentInstance.readouts().map(r => r.value);
+      expect(values).not.toContain('100.00%');
+      expect(values).not.toContain('0.00%');
+      expect(fixture.componentInstance.readouts().find(r => r.label === 'Uptime')?.value).toBe('—');
     });
 
     it('should fetch analytics summary with P50/P95/P99 percentiles', () => {
@@ -724,30 +747,89 @@ describe('DevPulse Frontend Tests', () => {
       fixture.componentRef.setInput('title', 'Confirm Deletion');
       fixture.detectChanges();
 
-      const modalElement = fixture.nativeElement.querySelector('[role="dialog"]');
+      const modalElement: HTMLElement = fixture.nativeElement.querySelector('[role="dialog"]');
       expect(modalElement).toBeTruthy();
       expect(modalElement.getAttribute('aria-modal')).toBe('true');
-      expect(modalElement.getAttribute('aria-label')).toBe('Confirm Deletion');
+      const titleId = modalElement.getAttribute('aria-labelledby')!;
+      expect(fixture.nativeElement.querySelector(`#${titleId}`).textContent.trim()).toBe('Confirm Deletion');
     });
 
-    it('should configure DropdownComponent with ARIA menu attributes', () => {
+    it('should close ModalComponent on Escape and emit closed', () => {
+      const fixture = TestBed.createComponent(ModalComponent);
+      fixture.componentRef.setInput('isOpen', true);
+      fixture.detectChanges();
+      let closed = false;
+      fixture.componentInstance.closed.subscribe(() => (closed = true));
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      fixture.detectChanges();
+
+      expect(closed).toBe(true);
+      expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it('should open DropdownComponent on toggle and close it on Escape', () => {
       const fixture = TestBed.createComponent(DropdownComponent);
-      fixture.componentInstance.isOpen = true;
-      fixture.detectChanges();
+      fixture.componentInstance.toggle();
+      expect(fixture.componentInstance.isOpen()).toBe(true);
 
-      const menuElement = fixture.nativeElement.querySelector('[role="menu"]');
-      expect(menuElement).toBeTruthy();
-      expect(menuElement.getAttribute('aria-orientation')).toBe('vertical');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(fixture.componentInstance.isOpen()).toBe(false);
+    });
+  });
+
+  describe('Auth interceptor - single-flight refresh', () => {
+    let http: HttpClient;
+    let httpTesting: HttpTestingController;
+    let auth: AuthService;
+    let router: Router;
+
+    beforeEach(() => {
+      TestBed.configureTestingModule({
+        providers: [provideRouter([]), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()]
+      });
+      http = TestBed.inject(HttpClient);
+      httpTesting = TestBed.inject(HttpTestingController);
+      auth = TestBed.inject(AuthService);
+      router = TestBed.inject(Router);
+      auth.setAccessToken('expired-token');
     });
 
-    it('should preserve accessible high-contrast status colors and labels', () => {
-      const fixture = TestBed.createComponent(StatusBadgeComponent);
-      fixture.componentRef.setInput('status', 'DOWN');
-      fixture.detectChanges();
+    afterEach(() => httpTesting.verify());
 
-      const badge = fixture.nativeElement.querySelector('span');
-      expect(badge.textContent.trim()).toBe('DOWN');
-      expect(badge.className).toContain('text-red-800');
+    it('refreshes once for concurrent 401s and replays both requests with the new token', () => {
+      const results: string[] = [];
+      http.get<string>('/api/v1/monitors').subscribe(r => results.push(r));
+      http.get<string>('/api/v1/alerts').subscribe(r => results.push(r));
+
+      httpTesting.expectOne('/api/v1/monitors').flush(null, { status: 401, statusText: 'Unauthorized' });
+      httpTesting.expectOne('/api/v1/alerts').flush(null, { status: 401, statusText: 'Unauthorized' });
+
+      const refresh = httpTesting.match('/api/v1/auth/refresh');
+      expect(refresh.length).toBe(1);
+      refresh[0].flush({ accessToken: 'fresh-token', tokenType: 'Bearer', expiresInSeconds: 900, user: { id: 'u1', email: 'a@b.c', displayName: 'A', role: 'USER', enabled: true, createdAt: '' } });
+
+      const replayed = [httpTesting.expectOne('/api/v1/monitors'), httpTesting.expectOne('/api/v1/alerts')];
+      for (const req of replayed) {
+        expect(req.request.headers.get('Authorization')).toBe('Bearer fresh-token');
+        req.flush('ok');
+      }
+      expect(results).toEqual(['ok', 'ok']);
+    });
+
+    it('clears the session, fails queued requests and goes to login when refresh fails', () => {
+      const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+      let failed = 0;
+      http.get('/api/v1/monitors').subscribe({ error: () => failed++ });
+      http.get('/api/v1/alerts').subscribe({ error: () => failed++ });
+      httpTesting.expectOne('/api/v1/monitors').flush(null, { status: 401, statusText: 'Unauthorized' });
+      httpTesting.expectOne('/api/v1/alerts').flush(null, { status: 401, statusText: 'Unauthorized' });
+
+      httpTesting.expectOne('/api/v1/auth/refresh').flush(null, { status: 401, statusText: 'Unauthorized' });
+
+      expect(failed).toBe(2);
+      expect(auth.getAccessToken()).toBeNull();
+      expect(navigate).toHaveBeenCalledWith(['/login'], expect.anything());
     });
   });
 });

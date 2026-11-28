@@ -47,6 +47,7 @@ export interface Monitor {
   nextCheckAt: string | null;
   createdAt: string;
   updatedAt: string;
+  version: number;
 }
 
 export interface CreateMonitorRequest {
@@ -73,4 +74,5 @@ export interface UpdateMonitorRequest {
   timeoutMs: number;
   failureThreshold: number;
   latencyThresholdMs: number;
+  version: number;
 }

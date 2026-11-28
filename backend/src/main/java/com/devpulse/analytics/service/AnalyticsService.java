@@ -9,6 +9,7 @@ import com.devpulse.check.model.CheckResult;
 import com.devpulse.check.model.CheckStatus;
 import com.devpulse.check.repository.CheckResultRepository;
 import com.devpulse.common.exception.ResourceNotFoundException;
+import com.devpulse.incident.service.IncidentService;
 import com.devpulse.monitor.model.Monitor;
 import com.devpulse.monitor.model.MonitorStatus;
 import com.devpulse.monitor.repository.MonitorRepository;
@@ -30,12 +31,15 @@ public class AnalyticsService {
     private final MonitorRepository monitorRepository;
     private final CheckResultRepository checkResultRepository;
     private final UserRepository userRepository;
+    private final IncidentService incidentService;
 
     public AnalyticsService(
             MonitorRepository monitorRepository,
             CheckResultRepository checkResultRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            IncidentService incidentService
     ) {
+        this.incidentService = incidentService;
         this.monitorRepository = monitorRepository;
         this.checkResultRepository = checkResultRepository;
         this.userRepository = userRepository;
@@ -49,9 +53,9 @@ public class AnalyticsService {
         if (monitors.isEmpty()) {
             return new AnalyticsSummaryDto(
                     0, 0, 0, 0, 0,
-                    BigDecimal.valueOf(100.0).setScale(2, RoundingMode.HALF_UP),
+                    null,
                     0, 0, null, null, null, null,
-                    BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                    null
             );
         }
 
@@ -60,6 +64,7 @@ public class AnalyticsService {
         long down = monitors.stream().filter(m -> m.getStatus() == MonitorStatus.DOWN).count();
         long degraded = monitors.stream().filter(m -> m.getStatus() == MonitorStatus.DEGRADED).count();
         long unknown = monitors.stream().filter(m -> m.getStatus() == MonitorStatus.UNKNOWN).count();
+        long activeIncidents = incidentService.countActiveForMonitors(monitors.stream().map(Monitor::getId).toList());
 
         // Collect check results across these monitors in range
         List<CheckResult> allChecks = new ArrayList<>();
@@ -70,9 +75,9 @@ public class AnalyticsService {
         if (allChecks.isEmpty()) {
             return new AnalyticsSummaryDto(
                     totalMonitors, up, down, degraded, unknown,
-                    BigDecimal.valueOf(100.0).setScale(2, RoundingMode.HALF_UP),
-                    0, 0, null, null, null, null,
-                    BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                    null,
+                    activeIncidents, 0, null, null, null, null,
+                    null
             );
         }
 
@@ -108,7 +113,7 @@ public class AnalyticsService {
         return new AnalyticsSummaryDto(
                 totalMonitors, up, down, degraded, unknown,
                 globalUptimePct,
-                0, // activeIncidents populated in Phase 7
+                activeIncidents,
                 checksCount,
                 avgLatency, p50, p95, p99,
                 errorRatePct
@@ -133,7 +138,7 @@ public class AnalyticsService {
                 .map(e -> {
                     List<CheckResult> bChecks = e.getValue();
                     if (bChecks.isEmpty()) {
-                        return new AvailabilityPointDto(e.getKey(), BigDecimal.valueOf(100.0), 0);
+                        return new AvailabilityPointDto(e.getKey(), null, 0); // no data: never report a fabricated 100%
                     }
                     long ok = bChecks.stream().filter(c -> c.getStatus() != CheckStatus.DOWN).count();
                     BigDecimal pct = BigDecimal.valueOf(ok * 100.0 / bChecks.size()).setScale(2, RoundingMode.HALF_UP);
@@ -199,7 +204,7 @@ public class AnalyticsService {
                 .map(e -> {
                     List<CheckResult> bChecks = e.getValue();
                     if (bChecks.isEmpty()) {
-                        return new ErrorRatePointDto(e.getKey(), BigDecimal.ZERO, 0, 0);
+                        return new ErrorRatePointDto(e.getKey(), null, 0, 0);
                     }
                     int failed = (int) bChecks.stream().filter(c -> c.getStatus() == CheckStatus.DOWN).count();
                     BigDecimal errRate = BigDecimal.valueOf(failed * 100.0 / bChecks.size()).setScale(2, RoundingMode.HALF_UP);

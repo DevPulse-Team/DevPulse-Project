@@ -1,151 +1,170 @@
-import { Component, EventEmitter, OnInit, OnDestroy, Output, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { ChangeDetectionStrategy, Component, EventEmitter, Output, computed, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
 import { ThemeService } from '../../core/services/theme.service';
 import { AuthService } from '../../core/services/auth.service';
 import { NotificationService } from '../../core/services/notification.service';
 import { RealtimeService } from '../../core/services/realtime.service';
+import { NotificationItem } from '../../core/models/notification.model';
+import { DropdownComponent } from '../../shared/components/dropdown/dropdown.component';
 
+/** Translucent top bar: content scrolls underneath it. */
 @Component({
   selector: 'app-navbar',
   standalone: true,
-  imports: [CommonModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RouterLink, FormsModule, DatePipe, DropdownComponent],
   template: `
-    <nav class="fixed top-0 z-40 w-full bg-white border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700">
-      <div class="px-3 py-3 lg:px-5 lg:pl-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center justify-start">
-            <button
-              (click)="toggleSidebar.emit()"
-              type="button"
-              class="inline-flex items-center p-2 text-sm text-gray-500 rounded-lg sm:hidden hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:text-gray-400 dark:hover:bg-gray-700 dark:focus:ring-gray-600"
-            >
-              <span class="sr-only">Toggle sidebar</span>
-              <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 20 20">
-                <path fill-rule="evenodd" d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 10a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 15a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z" clip-rule="evenodd"/>
-              </svg>
-            </button>
-            <a routerLink="/" class="flex ms-2 md:me-24 items-center gap-2">
-              <div class="w-8 h-8 rounded-lg bg-primary-600 flex items-center justify-center text-white font-bold text-lg shadow-sm">
-                D
-              </div>
-              <span class="self-center text-xl font-bold sm:text-2xl whitespace-nowrap text-gray-900 dark:text-white tracking-tight">
-                Dev<span class="text-primary-600 dark:text-primary-500">Pulse</span>
-              </span>
-            </a>
-          </div>
+    <header class="dp-chrome sticky top-0 z-30 border-b border-gray-200/80 dark:border-gray-800">
+      <div class="mx-auto flex h-16 max-w-[1400px] items-center gap-3 px-4 sm:px-6 lg:px-8">
+        <button type="button" class="icon-btn -ml-2 lg:hidden" (click)="toggleSidebar.emit()" aria-controls="app-sidebar" aria-label="Open navigation">
+          <svg class="h-5 w-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6h13M3.5 10h13M3.5 14h13"/></svg>
+        </button>
 
-          <div class="flex items-center gap-2 sm:gap-3">
-            <!-- Realtime Connection Status Indicator -->
-            <div class="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full border transition-colors"
-                 [ngClass]="{
-                   'bg-green-50 border-green-200 text-green-700 dark:bg-green-950/40 dark:border-green-800 dark:text-green-300': realtimeService.connectionState() === 'CONNECTED',
-                   'bg-amber-50 border-amber-200 text-amber-700 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300': realtimeService.connectionState() === 'CONNECTING' || realtimeService.connectionState() === 'RECONNECTING',
-                   'bg-gray-100 border-gray-200 text-gray-600 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400': realtimeService.connectionState() === 'DISCONNECTED'
-                 }">
-              <span class="w-2 h-2 rounded-full"
-                    [ngClass]="{
-                      'bg-green-500 animate-pulse': realtimeService.connectionState() === 'CONNECTED',
-                      'bg-amber-500 animate-ping': realtimeService.connectionState() === 'CONNECTING' || realtimeService.connectionState() === 'RECONNECTING',
-                      'bg-gray-400': realtimeService.connectionState() === 'DISCONNECTED'
-                    }"></span>
-              <span class="hidden sm:inline">
-                {{ realtimeService.connectionState() === 'CONNECTED' ? 'Live' : (realtimeService.connectionState() === 'DISCONNECTED' ? 'Offline' : 'Reconnecting') }}
-              </span>
-            </div>
+        <form role="search" class="relative max-w-sm flex-1" (submit)="search($event)">
+          <label for="global-search" class="sr-only">Search monitors by name or URL</label>
+          <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
+          <input id="global-search" name="q" type="search" [(ngModel)]="query" autocomplete="off"
+                 placeholder="Search monitors" class="input h-9 bg-white/70 pl-9 dark:bg-gray-900/60" />
+        </form>
 
-            <!-- Notification Bell -->
-            <a
-              routerLink="/notifications"
-              class="relative text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none focus:ring-4 focus:ring-gray-200 dark:focus:ring-gray-700 rounded-lg text-sm p-2.5 transition-colors"
-              aria-label="Notifications"
-            >
-              <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                <path d="M10 2a6 6 0 00-6 6v3.586l-.707.707A1 1 0 004 14h12a1 1 0 00.707-1.707L16 11.586V8a6 6 0 00-6-6zM10 18a3 3 0 01-3-3h6a3 3 0 01-3 3z"/>
-              </svg>
+        <div class="ml-auto flex items-center gap-1">
+          <span class="mr-1 hidden items-center gap-2 rounded-full px-2.5 py-1 text-xs font-medium sm:inline-flex"
+                [class]="liveTone()" role="status" aria-live="polite">
+            <span class="signal-dot" [class]="liveDot()" aria-hidden="true"></span>
+            {{ liveLabel() }}
+          </span>
+
+          <app-dropdown width="22rem" (opened)="loadLatest()">
+            <button trigger type="button" class="icon-btn relative" [attr.aria-label]="bellLabel()">
+              <svg class="h-5 w-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.2 8.2a4.8 4.8 0 0 1 9.6 0c0 4.3 1.7 5.8 1.7 5.8H3.5s1.7-1.5 1.7-5.8ZM8.3 16.6a1.9 1.9 0 0 0 3.4 0"/></svg>
               @if (notificationService.unreadCount() > 0) {
-                <span class="absolute top-1.5 right-1.5 inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold leading-none text-white bg-red-600 rounded-full">
-                  {{ notificationService.unreadCount() }}
-                </span>
-              }
-            </a>
-
-            <!-- Theme toggle button -->
-            <button
-              (click)="themeService.toggleTheme()"
-              type="button"
-              class="text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none focus:ring-4 focus:ring-gray-200 dark:focus:ring-gray-700 rounded-lg text-sm p-2.5"
-              [attr.aria-label]="themeService.isDarkMode() ? 'Switch to light theme' : 'Switch to dark theme'"
-            >
-              @if (themeService.isDarkMode()) {
-                <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                  <path d="M10 2a1 1 0 011 1v1a1 1 0 11-2 0V3a1 1 0 011-1zm4 8a4 4 0 11-8 0 4 4 0 018 0zm-.464 4.95l.707.707a1 1 0 001.414-1.414l-.707-.707a1 1 0 00-1.414 1.414zm2.12-10.607a1 1 0 010 1.414l-.706.707a1 1 0 11-1.414-1.414l.707-.707a1 1 0 011.414 0zM17 11a1 1 0 100-2h-1a1 1 0 100 2h1zm-7 4a1 1 0 011 1v1a1 1 0 11-2 0v-1a1 1 0 011-1zM5.05 6.464A1 1 0 106.465 5.05l-.708-.707a1 1 0 00-1.414 1.414l.707.707zm1.414 8.486l-.707.707a1 1 0 01-1.414-1.414l.707-.707a1 1 0 011.414 1.414zM4 11a1 1 0 100-2H3a1 1 0 000 2h1z" fill-rule="evenodd" clip-rule="evenodd"/>
-                </svg>
-              } @else {
-                <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                  <path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z"/>
-                </svg>
+                <span class="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full border-2 border-gray-50 bg-red-600 dark:border-gray-900" aria-hidden="true"></span>
               }
             </button>
-
-            <!-- User Info & Logout -->
-            @if (authService.currentUser(); as user) {
-              <div class="flex items-center gap-2 pl-2 border-l border-gray-200 dark:border-gray-700">
-                <div class="hidden md:flex flex-col text-right">
-                  <span class="text-xs font-semibold text-gray-800 dark:text-gray-200">{{ user.displayName }}</span>
-                  <span class="text-[10px] text-gray-500 dark:text-gray-400 capitalize">{{ user.role.toLowerCase() }}</span>
-                </div>
-                <button
-                  (click)="onLogout()"
-                  type="button"
-                  title="Log out"
-                  class="p-2 text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                >
-                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
-                  </svg>
-                </button>
+            <div content>
+              <div class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-gray-700">
+                <p class="text-sm font-semibold text-gray-900 dark:text-white">Notifications</p>
+                <span class="text-xs text-gray-500 dark:text-gray-400">{{ notificationService.unreadCount() }} unread</span>
               </div>
+              @if (latest() === null) {
+                <div class="space-y-2 p-4"><div class="skeleton h-4 w-3/4"></div><div class="skeleton h-4 w-1/2"></div></div>
+              } @else if (latest()!.length === 0) {
+                <p class="px-4 py-6 text-center text-sm text-gray-500 dark:text-gray-400">You're all caught up.</p>
+              } @else {
+                <ul class="max-h-80 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-700">
+                  @for (n of latest(); track n.id) {
+                    <li>
+                      <a [routerLink]="n.incidentId ? ['/incidents', n.incidentId] : (n.monitorId ? ['/monitors', n.monitorId] : ['/notifications'])"
+                         class="flex gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/40">
+                        <span class="signal-dot mt-1.5" [class]="n.readAt ? 'bg-transparent' : 'bg-primary-500'" aria-hidden="true"></span>
+                        <span class="min-w-0">
+                          <span class="block truncate text-sm" [class]="n.readAt ? 'text-gray-600 dark:text-gray-300' : 'font-medium text-gray-900 dark:text-white'">{{ n.title }}</span>
+                          <time class="text-xs text-gray-500 dark:text-gray-400">{{ n.createdAt | date: 'MMM d, HH:mm' }}</time>
+                        </span>
+                      </a>
+                    </li>
+                  }
+                </ul>
+              }
+              <a routerLink="/notifications" class="block border-t border-gray-100 px-4 py-2.5 text-center text-sm font-medium text-primary-700 hover:bg-gray-50 dark:border-gray-700 dark:text-primary-300 dark:hover:bg-gray-700/40">See all notifications</a>
+            </div>
+          </app-dropdown>
+
+          <button type="button" class="icon-btn" (click)="themeService.toggleTheme()"
+                  [attr.aria-label]="themeService.isDarkMode() ? 'Use light theme' : 'Use dark theme'">
+            @if (themeService.isDarkMode()) {
+              <svg class="h-5 w-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M4.7 15.3l1.1-1.1M14.2 5.8l1.1-1.1"/></svg>
+            } @else {
+              <svg class="h-5 w-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M16.2 12.4A6.8 6.8 0 0 1 7.6 3.8a6.8 6.8 0 1 0 8.6 8.6Z"/></svg>
             }
-          </div>
+          </button>
+
+          @if (authService.currentUser(); as user) {
+            <app-dropdown width="15rem">
+              <button trigger type="button" class="ml-1 flex h-9 w-9 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+                      [attr.aria-label]="'Account menu for ' + user.displayName">
+                {{ initials() }}
+              </button>
+              <div content>
+                <div class="border-b border-gray-100 px-4 py-3 dark:border-gray-700">
+                  <p class="truncate text-sm font-medium text-gray-900 dark:text-white">{{ user.displayName }}</p>
+                  <p class="truncate text-xs text-gray-500 dark:text-gray-400">{{ user.email }}</p>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ user.role === 'ADMIN' ? 'Administrator' : 'Member' }}</p>
+                </div>
+                <a routerLink="/settings" class="block px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700/40">Settings</a>
+                <button type="button" (click)="onLogout()" class="block w-full px-4 py-2.5 text-left text-sm text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-900/20">Log out</button>
+              </div>
+            </app-dropdown>
+          }
         </div>
       </div>
-    </nav>
-  `
+    </header>
+  `,
+  styles: [`
+    .dp-chrome { background: var(--dp-chrome); -webkit-backdrop-filter: blur(16px) saturate(170%); backdrop-filter: blur(16px) saturate(170%); }
+  `]
 })
-export class NavbarComponent implements OnInit, OnDestroy {
+export class NavbarComponent {
   @Output() toggleSidebar = new EventEmitter<void>();
+
   readonly themeService = inject(ThemeService);
   readonly authService = inject(AuthService);
   readonly notificationService = inject(NotificationService);
-  readonly realtimeService = inject(RealtimeService);
+  private readonly realtimeService = inject(RealtimeService);
+  private readonly router = inject(Router);
 
-  private subs = new Subscription();
+  query = '';
+  readonly latest = signal<NotificationItem[] | null>(null);
 
-  ngOnInit(): void {
-    if (this.authService.isAuthenticated()) {
-      this.notificationService.refreshUnreadCount();
+  readonly initials = computed(() => {
+    const name = this.authService.currentUser()?.displayName ?? '';
+    return name.split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]!.toUpperCase()).join('') || '?';
+  });
+
+  readonly liveLabel = computed(() => {
+    switch (this.realtimeService.connectionState()) {
+      case 'CONNECTED': return 'Live';
+      case 'DISCONNECTED': return 'Offline';
+      default: return 'Reconnecting';
     }
+  });
+  readonly liveTone = computed(() => {
+    switch (this.realtimeService.connectionState()) {
+      case 'CONNECTED': return 'text-green-700 dark:text-green-300';
+      case 'DISCONNECTED': return 'text-gray-500 dark:text-gray-400';
+      default: return 'text-amber-700 dark:text-amber-300';
+    }
+  });
+  readonly liveDot = computed(() => {
+    switch (this.realtimeService.connectionState()) {
+      case 'CONNECTED': return 'bg-green-500';
+      case 'DISCONNECTED': return 'bg-gray-400';
+      default: return 'bg-amber-500';
+    }
+  });
 
-    this.subs.add(
-      this.realtimeService.notifications$.subscribe(() => {
-        this.notificationService.refreshUnreadCount();
-      })
-    );
+  readonly bellLabel = computed(() => {
+    const count = this.notificationService.unreadCount();
+    return count > 0 ? `Notifications, ${count} unread` : 'Notifications';
+  });
 
-    this.subs.add(
-      this.realtimeService.resync$.subscribe(() => {
-        this.notificationService.refreshUnreadCount();
-      })
-    );
+  search(event: Event): void {
+    event.preventDefault();
+    const q = this.query.trim();
+    this.router.navigate(['/monitors'], { queryParams: q ? { q } : {} });
+  }
+
+  loadLatest(): void {
+    this.latest.set(null);
+    this.notificationService.getNotifications(false, 0, 5).subscribe({
+      next: page => this.latest.set(page.content),
+      error: () => this.latest.set([])
+    });
   }
 
   onLogout(): void {
     this.authService.logout().subscribe();
-  }
-
-  ngOnDestroy(): void {
-    this.subs.unsubscribe();
   }
 }

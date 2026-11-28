@@ -1,13 +1,21 @@
+# Development overrides, applied automatically by `docker compose up`.
+# Skip them with: docker compose -f docker-compose.yml up -d
 services:
+  postgres:
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+
   backend:
     environment:
       SPRING_PROFILES_ACTIVE: dev
-      DEVPULSE_ALLOW_PRIVATE_TARGETS: "true"
+      DEVPULSE_ALLOW_PRIVATE_TARGETS: ${DEVPULSE_ALLOW_PRIVATE_TARGETS:-false}
+    ports:
+      - "127.0.0.1:8080:8080"
 
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.21
     container_name: devpulse-mailpit
     restart: unless-stopped
     ports:
-      - "8025:8025"
-      - "1025:1025"
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"

@@ -25,6 +25,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -56,7 +57,7 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         passwordEncoder = new BCryptPasswordEncoder(12);
-        jwtService = new JwtService("c3VwZXJfc2VjcmV0X2p3dF9rZXlfYXRsZWFzdF8zMl9ieXRlc19sb25n", Duration.ofMinutes(15));
+        jwtService = new JwtService("unit-test-signing-secret-of-sufficient-length", Duration.ofMinutes(15), Clock.systemUTC());
         authService = new AuthService(
                 userRepository,
                 invitationRepository,

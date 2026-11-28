@@ -56,17 +56,24 @@ public class GlobalExceptionHandler {
             fieldErrors.add(new ProblemDetails.FieldErrorDetail(error.getField(), error.getDefaultMessage()));
         }
 
+        // A target rejected only by @SafeUrl is reported with the contract's dedicated code (422 URL_NOT_ALLOWED).
+        boolean onlyUnsafeUrl = !ex.getBindingResult().getFieldErrors().isEmpty()
+                && ex.getBindingResult().getGlobalErrorCount() == 0
+                && ex.getBindingResult().getFieldErrors().stream().allMatch(e -> "SafeUrl".equals(e.getCode()));
+        ErrorCode code = onlyUnsafeUrl ? ErrorCode.URL_NOT_ALLOWED : ErrorCode.VALIDATION_FAILED;
+        String detail = onlyUnsafeUrl ? "Target not allowed" : "Request validation failed. Please correct the highlighted errors.";
+
         ProblemDetails problem = ProblemDetails.of(
-                ErrorCode.VALIDATION_FAILED.getDefaultTitle(),
-                HttpStatus.BAD_REQUEST.value(),
-                "Request validation failed. Please correct the highlighted errors.",
-                ErrorCode.VALIDATION_FAILED.name(),
+                code.getDefaultTitle(),
+                code.getHttpStatus().value(),
+                detail,
+                code.name(),
                 traceId,
                 request.getRequestURI(),
                 fieldErrors
         );
 
-        return ResponseEntity.badRequest().contentType(PROBLEM_JSON).body(problem);
+        return ResponseEntity.status(code.getHttpStatus()).contentType(PROBLEM_JSON).body(problem);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -83,6 +90,20 @@ public class GlobalExceptionHandler {
         );
 
         return ResponseEntity.badRequest().contentType(PROBLEM_JSON).body(problem);
+    }
+
+    @ExceptionHandler(org.springframework.orm.ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<ProblemDetails> handleOptimisticLock(org.springframework.orm.ObjectOptimisticLockingFailureException ex, HttpServletRequest request) {
+        ProblemDetails problem = ProblemDetails.of(
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT.getDefaultTitle(),
+                HttpStatus.CONFLICT.value(),
+                "This resource was changed by someone else. Reload it and apply your changes again.",
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT.name(),
+                getTraceId(),
+                request.getRequestURI(),
+                null
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT).contentType(PROBLEM_JSON).body(problem);
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)

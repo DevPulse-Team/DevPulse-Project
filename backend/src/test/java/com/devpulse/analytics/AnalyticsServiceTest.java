@@ -6,6 +6,7 @@ import com.devpulse.auth.model.User;
 import com.devpulse.auth.model.UserRole;
 import com.devpulse.auth.repository.UserRepository;
 import com.devpulse.auth.security.UserPrincipal;
+import com.devpulse.incident.service.IncidentService;
 import com.devpulse.check.model.CheckResult;
 import com.devpulse.check.model.CheckStatus;
 import com.devpulse.check.repository.CheckResultRepository;
@@ -43,6 +44,9 @@ class AnalyticsServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private IncidentService incidentService;
+
     private AnalyticsService analyticsService;
 
     private User user;
@@ -55,7 +59,8 @@ class AnalyticsServiceTest {
         analyticsService = new AnalyticsService(
                 monitorRepository,
                 checkResultRepository,
-                userRepository
+                userRepository,
+                incidentService
         );
 
         user = new User();
@@ -63,7 +68,7 @@ class AnalyticsServiceTest {
         user.setEmail("analyst@devpulse.io");
         user.setRole(UserRole.USER);
 
-        userPrincipal = new UserPrincipal(user.getId(), user.getEmail(), user.getRole(), 0);
+        userPrincipal = new UserPrincipal(user);
 
         monitor1 = new Monitor(user, "API Gateway", "https://api.example.com");
         monitor1.setId(UUID.randomUUID());
@@ -86,6 +91,7 @@ class AnalyticsServiceTest {
         assertEquals(0, summary.totalMonitors());
         assertEquals(0, summary.up());
         assertEquals(0, summary.down());
+        assertNull(summary.globalUptimePct(), "no data must not be reported as 100% uptime");
         assertEquals(0, summary.checksCount());
     }
 
@@ -94,6 +100,7 @@ class AnalyticsServiceTest {
         when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
         when(monitorRepository.findAllByOwner(eq(user), any(), any(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(monitor1, monitor2)));
+        when(incidentService.countActiveForMonitors(List.of(monitor1.getId(), monitor2.getId()))).thenReturn(1L);
 
         Instant now = Instant.now();
         CheckResult c1 = new CheckResult(monitor1, now.minusSeconds(100), CheckStatus.UP, 200, 100, null, null, 0);
@@ -112,10 +119,11 @@ class AnalyticsServiceTest {
         assertEquals(1, summary.up());
         assertEquals(1, summary.down());
         assertEquals(3, summary.checksCount());
+        assertEquals(1, summary.activeIncidents());
         // 2 successful out of 3 checks -> 66.67%
         assertEquals(new BigDecimal("66.67"), summary.globalUptimePct());
         // 1 failed out of 3 checks -> 33.33%
         assertEquals(new BigDecimal("33.33"), summary.errorRatePct());
-        assertNotNull(summary.getAvgLatencyMs());
+        assertNotNull(summary.avgLatencyMs());
     }
 }

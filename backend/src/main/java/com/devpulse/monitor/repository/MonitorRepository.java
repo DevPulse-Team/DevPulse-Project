@@ -30,7 +30,7 @@ public interface MonitorRepository extends JpaRepository<Monitor, UUID> {
 
     @Query("SELECT m FROM Monitor m WHERE m.owner = :owner AND m.deletedAt IS NULL " +
            "AND (:status IS NULL OR m.status = :status) " +
-           "AND (:search IS NULL OR LOWER(m.name) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(m.url) LIKE LOWER(CONCAT('%', :search, '%')))")
+           "AND (CAST(:search AS String) IS NULL OR LOWER(m.name) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')) OR LOWER(m.url) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))")
     Page<Monitor> findAllByOwner(
             @Param("owner") User owner,
             @Param("status") MonitorStatus status,
@@ -40,7 +40,7 @@ public interface MonitorRepository extends JpaRepository<Monitor, UUID> {
 
     @Query("SELECT m FROM Monitor m WHERE m.deletedAt IS NULL " +
            "AND (:status IS NULL OR m.status = :status) " +
-           "AND (:search IS NULL OR LOWER(m.name) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(m.url) LIKE LOWER(CONCAT('%', :search, '%')))")
+           "AND (CAST(:search AS String) IS NULL OR LOWER(m.name) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')) OR LOWER(m.url) LIKE LOWER(CONCAT('%', CAST(:search AS String), '%')))")
     Page<Monitor> findAllActive(
             @Param("status") MonitorStatus status,
             @Param("search") String search,

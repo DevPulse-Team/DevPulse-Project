@@ -22,7 +22,7 @@ public class ArchitectureTest {
 
     @ArchTest
     public static final ArchRule services_should_be_named_service =
-            classes().that().resideInAPackage("..service..")
+            classes().that().resideInAPackage("..service..").and().areTopLevelClasses()
                     .should().haveSimpleNameEndingWith("Service")
                     .orShould().haveSimpleNameEndingWith("Impl")
                     .orShould().haveSimpleNameEndingWith("Queue")

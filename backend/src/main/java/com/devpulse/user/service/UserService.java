@@ -160,7 +160,7 @@ public class UserService {
         invitation = invitationRepository.save(invitation);
 
         String inviteLink = (baseUrl != null ? baseUrl.replaceAll("/+$", "") : "http://localhost:4200")
-                + "/accept-invitation?token=" + rawToken;
+                + "/register?token=" + rawToken;
 
         return new InvitationDto(invitation.getId(), invitation.getEmail(), invitation.getRole().name(), expiresAt, inviteLink);
     }

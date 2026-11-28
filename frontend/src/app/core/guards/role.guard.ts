@@ -16,6 +16,6 @@ export const roleGuard = (requiredRole: 'ADMIN' | 'USER'): CanActivateFn => {
       return true;
     }
 
-    return router.createUrlTree(['/dashboard']);
+    return router.createUrlTree(['/403']);
   };
 };

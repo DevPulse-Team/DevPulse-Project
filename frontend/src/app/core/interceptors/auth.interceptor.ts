@@ -1,71 +1,51 @@
-import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpInterceptorFn, HttpRequest } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { BehaviorSubject, catchError, filter, switchMap, take, throwError } from 'rxjs';
+import { Router } from '@angular/router';
+import { Observable, catchError, finalize, map, shareReplay, switchMap, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 
-let isRefreshing = false;
-const refreshTokenSubject = new BehaviorSubject<string | null>(null);
+/** One refresh in flight at a time; concurrent 401s share it (single-flight). */
+let refreshInFlight: Observable<string> | null = null;
+
+const isAuthEndpoint = (url: string) => url.includes('/api/v1/auth/');
+
+const withBearer = (req: HttpRequest<unknown>, token: string) =>
+  req.clone({ setHeaders: { Authorization: `Bearer ${token}` } });
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const authService = inject(AuthService);
+  const router = inject(Router);
   const token = authService.getAccessToken();
 
-  let authReq = req;
-  // Attach token if present and not an unauthenticated endpoint
-  if (token && !req.url.includes('/api/v1/auth/login') && !req.url.includes('/api/v1/auth/refresh')) {
-    authReq = req.clone({
-      setHeaders: {
-        Authorization: `Bearer ${token}`
-      }
-    });
-  }
+  const outgoing = token && !isAuthEndpoint(req.url) ? withBearer(req, token) : req;
 
-  return next(authReq).pipe(
+  return next(outgoing).pipe(
     catchError((error: HttpErrorResponse) => {
-      if (error.status === 401 && !req.url.includes('/api/v1/auth/login') && !req.url.includes('/api/v1/auth/refresh')) {
-        if (!isRefreshing) {
-          isRefreshing = true;
-          refreshTokenSubject.next(null);
-
-          return authService.refreshToken().pipe(
-            switchMap(res => {
-              isRefreshing = false;
-              if (res) {
-                refreshTokenSubject.next(res.accessToken);
-                return next(
-                  req.clone({
-                    setHeaders: {
-                      Authorization: `Bearer ${res.accessToken}`
-                    }
-                  })
-                );
-              }
-              authService.clearSession();
-              return throwError(() => error);
-            }),
-            catchError(refreshErr => {
-              isRefreshing = false;
-              authService.clearSession();
-              return throwError(() => refreshErr);
-            })
-          );
-        } else {
-          return refreshTokenSubject.pipe(
-            filter(t => t !== null),
-            take(1),
-            switchMap(newToken =>
-              next(
-                req.clone({
-                  setHeaders: {
-                    Authorization: `Bearer ${newToken}`
-                  }
-                })
-              )
-            )
-          );
-        }
+      if (error.status !== 401 || isAuthEndpoint(req.url)) {
+        return throwError(() => error);
       }
-      return throwError(() => error);
+
+      if (!refreshInFlight) {
+        refreshInFlight = authService.refreshToken().pipe(
+          map(res => {
+            if (!res) {
+              throw error;
+            }
+            return res.accessToken;
+          }),
+          finalize(() => (refreshInFlight = null)),
+          shareReplay({ bufferSize: 1, refCount: false })
+        );
+      }
+
+      return refreshInFlight.pipe(
+        switchMap(newToken => next(withBearer(req, newToken))),
+        catchError(refreshError => {
+          authService.clearSession();
+          router.navigate(['/login'], { queryParams: { returnUrl: router.url } });
+          return throwError(() => refreshError);
+        })
+      );
     })
   );
 };

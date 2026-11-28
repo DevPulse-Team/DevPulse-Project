@@ -52,6 +52,9 @@ class MonitorServiceTest {
     @Mock
     private com.devpulse.alert.repository.AlertRuleRepository alertRuleRepository;
 
+    @Mock
+    private com.devpulse.check.service.CheckHistoryService checkHistoryService;
+
     private MonitorService monitorService;
 
     private User owner;
@@ -68,6 +71,7 @@ class MonitorServiceTest {
                 settingsService,
                 urlValidator,
                 alertRuleRepository,
+                checkHistoryService,
                 50
         );
 
@@ -77,7 +81,7 @@ class MonitorServiceTest {
         owner.setDisplayName("Alice");
         owner.setRole(UserRole.USER);
 
-        ownerPrincipal = new UserPrincipal(owner.getId(), owner.getEmail(), owner.getRole(), 0);
+        ownerPrincipal = new UserPrincipal(owner);
 
         otherUser = new User();
         otherUser.setId(UUID.randomUUID());
@@ -85,7 +89,7 @@ class MonitorServiceTest {
         otherUser.setDisplayName("Bob");
         otherUser.setRole(UserRole.USER);
 
-        otherPrincipal = new UserPrincipal(otherUser.getId(), otherUser.getEmail(), otherUser.getRole(), 0);
+        otherPrincipal = new UserPrincipal(otherUser);
     }
 
     @Test
@@ -173,7 +177,7 @@ class MonitorServiceTest {
 
         BusinessRuleException ex = assertThrows(BusinessRuleException.class, () ->
                 monitorService.createMonitor(request, ownerPrincipal));
-        assertEquals(ErrorCode.VALIDATION_ERROR, ex.getErrorCode());
+        assertEquals(ErrorCode.VALIDATION_FAILED, ex.getErrorCode());
     }
 
     @Test
@@ -220,5 +224,24 @@ class MonitorServiceTest {
         assertNotNull(monitor.getDeletedAt());
         assertFalse(monitor.isEnabled());
         verify(monitorRepository).save(monitor);
+    }
+
+    @Test
+    void updateMonitor_withStaleVersion_isRejectedWithoutSaving() {
+        UUID monitorId = UUID.randomUUID();
+        Monitor monitor = new Monitor(owner, "Payments API", "https://api.example.com/health");
+        monitor.setId(monitorId);
+        monitor.setVersion(3L);
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(monitorRepository.findByIdAndOwnerAndDeletedAtIsNull(monitorId, owner)).thenReturn(Optional.of(monitor));
+
+        UpdateMonitorRequest stale = new UpdateMonitorRequest("Payments API", "https://api.example.com/health", HttpMethod.GET,
+                "200-299", null, true, 60, 5000, 3, 1000, 2L);
+
+        com.devpulse.common.exception.BusinessRuleException ex = assertThrows(
+                com.devpulse.common.exception.BusinessRuleException.class,
+                () -> monitorService.updateMonitor(monitorId, stale, ownerPrincipal));
+        assertEquals(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, ex.getErrorCode());
+        verify(monitorRepository, never()).save(any());
     }
 }

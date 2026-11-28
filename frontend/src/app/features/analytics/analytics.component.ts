@@ -1,418 +1,231 @@
-import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { forkJoin } from 'rxjs';
 import { AnalyticsService } from '../../core/services/analytics.service';
 import { MonitorService } from '../../core/services/monitor.service';
 import { RealtimeService } from '../../core/services/realtime.service';
-import {
-  AnalyticsSummary,
-  AvailabilityPoint,
-  LatencyPoint,
-  ErrorRatePoint,
-  SlowestMonitor
-} from '../../core/models/analytics.model';
+import { AnalyticsSummary, AvailabilityPoint, ErrorRatePoint, LatencyPoint, SlowestMonitor } from '../../core/models/analytics.model';
 import { MonitorSummary } from '../../core/models/monitor.model';
 import { ChartComponent } from '../../shared/components/chart/chart.component';
-import type { EChartsOption } from 'echarts';
+import { RangePickerComponent } from '../../shared/components/range-picker/range-picker.component';
+import { ErrorStateComponent } from '../../shared/components/state/error-state.component';
+import { EChartsOption } from '../../shared/utils/echarts-theme';
+import { NONE, RangeKey, bucketLabel, formatMs, formatPct, rangeLong } from '../../shared/utils/format';
 
 @Component({
   selector: 'app-analytics',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, ChartComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RouterLink, ChartComponent, RangePickerComponent, ErrorStateComponent],
   template: `
-    <div class="space-y-6">
-      <!-- Page Header & Filter Controls -->
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">Analytics</h1>
-          <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            Uptime, error rate, and percentile latency distributions (P50 / P95 / P99)
-          </p>
-        </div>
+    <header class="page-header">
+      <div>
+        <h1 class="page-title">Analytics</h1>
+        <p class="page-lede">Availability, error rate and latency percentiles, computed from every check in the selected period.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <label for="monitor-filter" class="sr-only">Monitor</label>
+        <select id="monitor-filter" class="input h-9 w-56" [value]="monitorId()" (change)="setMonitor($any($event.target).value)">
+          <option value="">All monitors</option>
+          @for (m of monitors(); track m.id) { <option [value]="m.id">{{ m.name }}</option> }
+        </select>
+        <app-range-picker [value]="range()" (valueChange)="setRange($event)" label="Analytics time range"></app-range-picker>
+      </div>
+    </header>
 
-        <div class="flex flex-wrap items-center gap-3">
-          <!-- Monitor Filter -->
-          <div class="w-48">
-            <select
-              [(ngModel)]="selectedMonitorId"
-              (ngModelChange)="onFilterChange()"
-              class="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg focus:ring-primary-500 focus:border-primary-500 block w-full p-2.5 dark:bg-gray-800 dark:border-gray-700 dark:text-white shadow-sm"
-            >
-              <option value="">All Monitors</option>
-              @for (m of monitors(); track m.id) {
-                <option [value]="m.id">{{ m.name }}</option>
-              }
-            </select>
+    @if (error(); as err) {
+      <app-error-state [traceId]="err.traceId" (retry)="load()"></app-error-state>
+    } @else {
+      <section class="panel grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7" aria-label="Key figures">
+        @for (r of readouts(); track r.label; let i = $index) {
+          <div class="border-gray-200 p-5 dark:border-gray-700" [class.xl:border-l]="i > 0">
+            <p class="text-[0.8125rem] text-gray-500 dark:text-gray-400">{{ r.label }}</p>
+            @if (summary()) {
+              <p class="tabular mt-1.5 text-[1.375rem] font-semibold text-gray-900 dark:text-white" style="letter-spacing:-0.02em">{{ r.value }}</p>
+            } @else {
+              <div class="skeleton mt-2 h-6 w-16"></div>
+            }
           </div>
+        }
+      </section>
 
-          <!-- Range Selector -->
-          <select
-            [(ngModel)]="selectedRange"
-            (ngModelChange)="onFilterChange()"
-            class="bg-white border border-gray-300 text-gray-900 text-xs rounded-lg focus:ring-primary-500 focus:border-primary-500 block p-2.5 dark:bg-gray-800 dark:border-gray-700 dark:text-white shadow-sm"
-          >
-            <option value="1h">Last 1 hour</option>
-            <option value="24h">Last 24 hours</option>
-            <option value="7d">Last 7 days</option>
-            <option value="30d">Last 30 days</option>
-          </select>
+      <section class="panel mt-6" aria-labelledby="pct-title">
+        <div class="panel-head">
+          <h2 id="pct-title" class="panel-title">Latency percentiles</h2>
+          <span class="panel-note">P50, P95 and P99 per interval, {{ rangeText() }}</span>
         </div>
+        <div class="px-3 pb-3">
+          <app-chart [options]="percentileOption()" height="320px" [loading]="latency() === null" [empty]="latencyEmpty()"
+                     [ariaLabel]="'Latency percentiles over ' + rangeText() + ': P50 ' + fm(summary()?.p50LatencyMs) + ', P95 ' + fm(summary()?.p95LatencyMs) + ', P99 ' + fm(summary()?.p99LatencyMs)"></app-chart>
+        </div>
+      </section>
+
+      <div class="mt-6 grid gap-6 lg:grid-cols-2">
+        <section class="panel" aria-labelledby="avail-title">
+          <div class="panel-head"><h2 id="avail-title" class="panel-title">Availability</h2><span class="panel-note">Share of checks not down</span></div>
+          <div class="px-3 pb-3">
+            <app-chart [options]="availabilityOption()" height="260px" [loading]="availability() === null" [empty]="availabilityEmpty()"
+                       [ariaLabel]="'Availability over ' + rangeText() + ': ' + fp(summary()?.globalUptimePct)"></app-chart>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="err-title">
+          <div class="panel-head"><h2 id="err-title" class="panel-title">Error rate</h2><span class="panel-note">Failed checks per interval</span></div>
+          <div class="px-3 pb-3">
+            <app-chart [options]="errorOption()" height="260px" [loading]="errors() === null" [empty]="errorsEmpty()"
+                       [ariaLabel]="'Error rate over ' + rangeText() + ': ' + fp(summary()?.errorRatePct)"></app-chart>
+          </div>
+        </section>
       </div>
 
-      @if (loading()) {
-        <div class="p-12 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-          <div class="inline-block animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full mb-3"></div>
-          <div>Loading detailed analytics...</div>
+      <section class="panel mt-6 overflow-hidden" aria-labelledby="slow-title">
+        <div class="panel-head">
+          <h2 id="slow-title" class="panel-title">Slowest monitors</h2>
+          <span class="panel-note">Ranked by P95, {{ rangeText() }}</span>
         </div>
-      } @else if (!hasData()) {
-        <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-          <div class="w-16 h-16 mx-auto mb-4 text-gray-400 dark:text-gray-500">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-1">No metrics available yet</h3>
-          <p class="text-sm text-gray-500 dark:text-gray-400 max-w-sm mx-auto">
-            Metrics aggregation rollups will appear once automated checks have been recorded for the selected range.
-          </p>
-        </div>
-      } @else {
-        <!-- Summary Cards Grid -->
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-          <!-- Uptime -->
-          <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-            <span class="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Uptime</span>
-            <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-              {{ summary()?.globalUptimePct != null ? summary()!.globalUptimePct + '%' : '100%' }}
-            </div>
-          </div>
-
-          <!-- Avg Latency -->
-          <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-            <span class="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Avg Latency</span>
-            <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-              {{ summary()?.avgLatencyMs != null ? summary()!.avgLatencyMs + 'ms' : '—' }}
-            </div>
-          </div>
-
-          <!-- P50 -->
-          <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-            <span class="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">P50 Latency</span>
-            <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-              {{ summary()?.p50LatencyMs != null ? summary()!.p50LatencyMs + 'ms' : '—' }}
-            </div>
-          </div>
-
-          <!-- P95 -->
-          <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-            <span class="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">P95 Latency</span>
-            <div class="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">
-              {{ summary()?.p95LatencyMs != null ? summary()!.p95LatencyMs + 'ms' : '—' }}
-            </div>
-          </div>
-
-          <!-- P99 -->
-          <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-            <span class="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">P99 Latency</span>
-            <div class="text-2xl font-bold text-red-600 dark:text-red-400 mt-1">
-              {{ summary()?.p99LatencyMs != null ? summary()!.p99LatencyMs + 'ms' : '—' }}
-            </div>
-          </div>
-
-          <!-- Error Rate -->
-          <div class="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-            <span class="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Error Rate</span>
-            <div class="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-              {{ summary()?.errorRatePct != null ? summary()!.errorRatePct + '%' : '0%' }}
-            </div>
-          </div>
-        </div>
-
-        <!-- Latency Percentiles Distribution Chart -->
-        <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-          <div class="flex items-center justify-between mb-4">
-            <div>
-              <h3 class="text-base font-bold text-gray-900 dark:text-white">Latency Percentile Distribution (P50 / P95 / P99)</h3>
-              <p class="text-xs text-gray-500 dark:text-gray-400">Response time percentiles calculated across check intervals</p>
-            </div>
-          </div>
-          @if (latencyChartOption(); as opt) {
-            <app-chart [options]="opt" height="320px"></app-chart>
-          } @else {
-            <div class="h-64 flex items-center justify-center text-xs text-gray-400">No latency samples for this range</div>
-          }
-        </div>
-
-        <!-- Two Column Charts: Uptime & Error Rate -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <!-- Availability / Uptime Series -->
-          <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-            <div class="mb-4">
-              <h3 class="text-base font-bold text-gray-900 dark:text-white">Availability Trend</h3>
-              <p class="text-xs text-gray-500 dark:text-gray-400">Uptime percentage across check intervals</p>
-            </div>
-            @if (availabilityChartOption(); as opt) {
-              <app-chart [options]="opt" height="280px"></app-chart>
-            } @else {
-              <div class="h-56 flex items-center justify-center text-xs text-gray-400">No availability data</div>
-            }
-          </div>
-
-          <!-- Error Rate Series -->
-          <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-            <div class="mb-4">
-              <h3 class="text-base font-bold text-gray-900 dark:text-white">Error Rate Trend</h3>
-              <p class="text-xs text-gray-500 dark:text-gray-400">Percentage of failed checks per aggregation window</p>
-            </div>
-            @if (errorRateChartOption(); as opt) {
-              <app-chart [options]="opt" height="280px"></app-chart>
-            } @else {
-              <div class="h-56 flex items-center justify-center text-xs text-gray-400">No error rate data</div>
-            }
-          </div>
-        </div>
-
-        <!-- Slowest Endpoints Ranking Table -->
-        <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
-          <div class="p-5 border-b border-gray-200 dark:border-gray-700">
-            <h3 class="text-base font-bold text-gray-900 dark:text-white">Slowest Endpoints Ranking</h3>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              Top latency bottlenecks ranked by P95 response time
-            </p>
-          </div>
-
-          @if (slowestMonitors().length === 0) {
-            <div class="p-8 text-center text-xs text-gray-500 dark:text-gray-400">
-              No slow endpoints detected in this window.
-            </div>
-          } @else {
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-sm text-gray-500 dark:text-gray-400">
-                <thead class="text-xs uppercase bg-gray-50 dark:bg-gray-700/50 text-gray-700 dark:text-gray-300">
+        @if (slowest().length === 0) {
+          <p class="px-5 pb-5 text-sm text-gray-500 dark:text-gray-400">No latency samples in {{ rangeText() }}.</p>
+        } @else {
+          <div class="overflow-x-auto">
+            <table class="data-table">
+              <thead><tr><th scope="col" class="w-12">Rank</th><th scope="col">Monitor</th><th scope="col" class="text-right">P95</th><th scope="col" class="text-right">Average</th><th scope="col" class="text-right">Checks</th></tr></thead>
+              <tbody>
+                @for (m of slowest(); track m.monitorId; let i = $index) {
                   <tr>
-                    <th scope="col" class="px-6 py-3">Rank</th>
-                    <th scope="col" class="px-6 py-3">Monitor Endpoint</th>
-                    <th scope="col" class="px-6 py-3">P95 Latency</th>
-                    <th scope="col" class="px-6 py-3">Avg Latency</th>
-                    <th scope="col" class="px-6 py-3">Checks Sampled</th>
-                    <th scope="col" class="px-6 py-3 text-right">Action</th>
+                    <td class="text-gray-500 dark:text-gray-400">{{ i + 1 }}</td>
+                    <td><a [routerLink]="['/monitors', m.monitorId]" class="font-medium text-gray-900 hover:text-primary-700 dark:text-white dark:hover:text-primary-300">{{ m.name }}</a></td>
+                    <td class="text-right font-medium text-gray-900 dark:text-white">{{ fm(m.p95Ms) }}</td>
+                    <td class="text-right">{{ fm(m.avgMs) }}</td>
+                    <td class="text-right">{{ m.checksCount }}</td>
                   </tr>
-                </thead>
-                <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-                  @for (slow of slowestMonitors(); track slow.monitorId; let i = $index) {
-                    <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/40">
-                      <td class="px-6 py-4 font-bold text-gray-900 dark:text-white">
-                        #{{ i + 1 }}
-                      </td>
-                      <td class="px-6 py-4 font-medium text-gray-900 dark:text-white">
-                        {{ slow.name }}
-                      </td>
-                      <td class="px-6 py-4 font-mono font-bold text-amber-600 dark:text-amber-400">
-                        {{ slow.p95Ms != null ? slow.p95Ms + 'ms' : '—' }}
-                      </td>
-                      <td class="px-6 py-4 font-mono">
-                        {{ slow.avgMs != null ? slow.avgMs + 'ms' : '—' }}
-                      </td>
-                      <td class="px-6 py-4 text-xs font-mono">
-                        {{ slow.checksCount }}
-                      </td>
-                      <td class="px-6 py-4 text-right">
-                        <a
-                          [routerLink]="['/monitors', slow.monitorId]"
-                          class="px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 rounded-lg hover:bg-primary-100 dark:bg-gray-700 dark:text-primary-400 dark:hover:bg-gray-600"
-                        >
-                          View Details &rarr;
-                        </a>
-                      </td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
-          }
-        </div>
-      }
-    </div>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+    }
   `
 })
-export class AnalyticsComponent implements OnInit, OnDestroy {
-  private analyticsService = inject(AnalyticsService);
-  private monitorService = inject(MonitorService);
-  readonly realtimeService = inject(RealtimeService);
+export class AnalyticsComponent implements OnInit {
+  private readonly analyticsService = inject(AnalyticsService);
+  private readonly monitorService = inject(MonitorService);
+  private readonly realtimeService = inject(RealtimeService);
+  private readonly destroyRef = inject(DestroyRef);
 
-  readonly loading = signal<boolean>(true);
-  readonly hasData = signal<boolean>(false);
-  readonly summary = signal<AnalyticsSummary | null>(null);
+  readonly fm = formatMs;
+  readonly fp = formatPct;
+
+  readonly range = signal<RangeKey>('24h');
+  readonly monitorId = signal('');
   readonly monitors = signal<MonitorSummary[]>([]);
-  readonly slowestMonitors = signal<SlowestMonitor[]>([]);
+  readonly summary = signal<AnalyticsSummary | null>(null);
+  readonly latency = signal<LatencyPoint[] | null>(null);
+  readonly availability = signal<AvailabilityPoint[] | null>(null);
+  readonly errors = signal<ErrorRatePoint[] | null>(null);
+  readonly slowest = signal<SlowestMonitor[]>([]);
+  readonly error = signal<{ traceId?: string } | null>(null);
 
-  readonly latencyChartOption = signal<EChartsOption | null>(null);
-  readonly availabilityChartOption = signal<EChartsOption | null>(null);
-  readonly errorRateChartOption = signal<EChartsOption | null>(null);
+  readonly rangeText = computed(() => rangeLong(this.range()));
 
-  selectedRange = '24h';
-  selectedMonitorId = '';
-  private subs = new Subscription();
+  readonly readouts = computed(() => {
+    const s = this.summary();
+    return [
+      { label: 'Uptime', value: formatPct(s?.globalUptimePct) },
+      { label: 'Error rate', value: formatPct(s?.errorRatePct) },
+      { label: 'Checks', value: s ? String(s.checksCount) : NONE },
+      { label: 'Average', value: formatMs(s?.avgLatencyMs) },
+      { label: 'P50', value: formatMs(s?.p50LatencyMs) },
+      { label: 'P95', value: formatMs(s?.p95LatencyMs) },
+      { label: 'P99', value: formatMs(s?.p99LatencyMs) }
+    ];
+  });
+
+  readonly latencyEmpty = computed(() => (this.latency() ?? []).every(p => p.p50Ms === null));
+  readonly availabilityEmpty = computed(() => (this.availability() ?? []).every(p => p.totalChecks === 0));
+  readonly errorsEmpty = computed(() => (this.errors() ?? []).every(p => p.totalChecks === 0));
+
+  readonly percentileOption = computed<EChartsOption>(() => {
+    const points = this.latency() ?? [];
+    return {
+      color: ['#4a6ade', '#bd7d1a', '#c2362b'],
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => (v == null ? NONE : `${v} ms`) },
+      legend: { bottom: 0, left: 8 },
+      grid: { left: 8, right: 16, top: 16, bottom: 36, containLabel: true },
+      xAxis: { type: 'category', boundaryGap: false, data: points.map(p => bucketLabel(p.bucketStart, this.range())) },
+      yAxis: { type: 'value', axisLabel: { formatter: '{value} ms' } },
+      series: [
+        { name: 'P50', type: 'line', data: points.map(p => p.p50Ms) },
+        { name: 'P95', type: 'line', data: points.map(p => p.p95Ms) },
+        { name: 'P99', type: 'line', data: points.map(p => p.p99Ms), lineStyle: { type: 'dashed', width: 1.6 } }
+      ]
+    };
+  });
+
+  readonly availabilityOption = computed<EChartsOption>(() => {
+    const points = this.availability() ?? [];
+    return {
+      color: ['#18805a'],
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => (v == null ? 'No checks' : `${v}%`) },
+      grid: { left: 8, right: 16, top: 12, bottom: 8, containLabel: true },
+      xAxis: { type: 'category', boundaryGap: false, data: points.map(p => bucketLabel(p.bucketStart, this.range())) },
+      yAxis: { type: 'value', max: 100, axisLabel: { formatter: '{value}%' } },
+      series: [{ name: 'Availability', type: 'line', step: 'end', data: points.map(p => p.availabilityPct), areaStyle: { opacity: 0.08 } }]
+    };
+  });
+
+  readonly errorOption = computed<EChartsOption>(() => {
+    const points = this.errors() ?? [];
+    return {
+      color: ['#c2362b'],
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => (v == null ? 'No checks' : `${v}%`) },
+      grid: { left: 8, right: 16, top: 12, bottom: 8, containLabel: true },
+      xAxis: { type: 'category', data: points.map(p => bucketLabel(p.bucketStart, this.range())) },
+      yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+      series: [{ name: 'Error rate', type: 'bar', data: points.map(p => p.errorRatePct) }]
+    };
+  });
 
   ngOnInit(): void {
-    this.loadMonitorsFilter();
-    this.loadAnalytics();
-
-    // Listen to resync and metric events to refresh analytics
-    this.subs.add(
-      this.realtimeService.resync$.subscribe(() => {
-        this.loadAnalytics();
-      })
-    );
+    this.monitorService.getMonitors({ size: 100 }).subscribe({ next: res => this.monitors.set(res.content), error: () => undefined });
+    this.load();
+    this.realtimeService.resync$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.load());
   }
 
-  onFilterChange(): void {
-    this.loadAnalytics();
+  setRange(range: RangeKey): void {
+    this.range.set(range);
+    this.load();
   }
 
-  private loadMonitorsFilter(): void {
-    this.monitorService.getMonitors({ size: 100 }).subscribe({
-      next: res => this.monitors.set(res.content),
-      error: () => this.monitors.set([])
-    });
+  setMonitor(id: string): void {
+    this.monitorId.set(id);
+    this.load();
   }
 
-  loadAnalytics(): void {
-    this.loading.set(true);
-    const monitorId = this.selectedMonitorId || undefined;
-
-    this.analyticsService.getSummary(this.selectedRange, monitorId).subscribe({
-      next: summaryData => {
-        this.summary.set(summaryData);
-        if (summaryData.checksCount > 0 || summaryData.totalMonitors > 0) {
-          this.hasData.set(true);
-          this.loadCharts(monitorId);
-          this.loadSlowest();
-        } else {
-          this.hasData.set(false);
-          this.loading.set(false);
-        }
+  load(): void {
+    const range = this.range();
+    const monitorId = this.monitorId() || undefined;
+    this.error.set(null);
+    this.summary.set(null);
+    this.latency.set(null);
+    this.availability.set(null);
+    this.errors.set(null);
+    forkJoin({
+      summary: this.analyticsService.getSummary(range, monitorId),
+      latency: this.analyticsService.getLatency(range, monitorId),
+      availability: this.analyticsService.getAvailability(range, monitorId),
+      errors: this.analyticsService.getErrorRate(range, monitorId),
+      slowest: this.analyticsService.getSlowestMonitors(range, 5)
+    }).subscribe({
+      next: r => {
+        this.summary.set(r.summary);
+        this.latency.set(r.latency);
+        this.availability.set(r.availability);
+        this.errors.set(r.errors);
+        this.slowest.set(r.slowest);
       },
-      error: () => {
-        this.hasData.set(false);
-        this.loading.set(false);
-      }
+      error: (err: HttpErrorResponse) => this.error.set({ traceId: err.error?.traceId })
     });
-  }
-
-  private loadSlowest(): void {
-    this.analyticsService.getSlowestMonitors(this.selectedRange, 5).subscribe({
-      next: list => {
-        this.slowestMonitors.set(list);
-        this.loading.set(false);
-      },
-      error: () => {
-        this.slowestMonitors.set([]);
-        this.loading.set(false);
-      }
-    });
-  }
-
-  private loadCharts(monitorId?: string): void {
-    // 1. Latency Percentiles (P50, P95, P99)
-    this.analyticsService.getLatency(this.selectedRange, monitorId).subscribe(points => {
-      const timestamps = points.map(p =>
-        new Date(p.bucketStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      );
-      const p50Values = points.map(p => p.p50Ms);
-      const p95Values = points.map(p => p.p95Ms);
-      const p99Values = points.map(p => p.p99Ms);
-
-      this.latencyChartOption.set({
-        tooltip: { trigger: 'axis' },
-        legend: { data: ['P50 (Median)', 'P95', 'P99'], top: 0 },
-        grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-        xAxis: { type: 'category', data: timestamps, boundaryGap: false },
-        yAxis: { type: 'value', name: 'ms' },
-        series: [
-          {
-            name: 'P50 (Median)',
-            type: 'line',
-            data: p50Values,
-            smooth: true,
-            lineStyle: { width: 2, color: '#3B82F6' },
-            itemStyle: { color: '#3B82F6' }
-          },
-          {
-            name: 'P95',
-            type: 'line',
-            data: p95Values,
-            smooth: true,
-            lineStyle: { width: 2, color: '#F59E0B' },
-            itemStyle: { color: '#F59E0B' }
-          },
-          {
-            name: 'P99',
-            type: 'line',
-            data: p99Values,
-            smooth: true,
-            lineStyle: { width: 2, color: '#EF4444' },
-            itemStyle: { color: '#EF4444' }
-          }
-        ]
-      });
-    });
-
-    // 2. Availability Trend
-    this.analyticsService.getAvailability(this.selectedRange, monitorId).subscribe(points => {
-      const timestamps = points.map(p =>
-        new Date(p.bucketStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      );
-      const values = points.map(p => p.availabilityPct);
-
-      this.availabilityChartOption.set({
-        tooltip: { trigger: 'axis' },
-        grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-        xAxis: { type: 'category', data: timestamps, boundaryGap: false },
-        yAxis: { type: 'value', min: 0, max: 100, name: '%' },
-        series: [
-          {
-            name: 'Availability (%)',
-            type: 'line',
-            data: values,
-            smooth: true,
-            areaStyle: { opacity: 0.15 },
-            lineStyle: { width: 2, color: '#10B981' },
-            itemStyle: { color: '#10B981' }
-          }
-        ]
-      });
-    });
-
-    // 3. Error Rate Trend
-    this.analyticsService.getErrorRate(this.selectedRange, monitorId).subscribe(points => {
-      const timestamps = points.map(p =>
-        new Date(p.bucketStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      );
-      const values = points.map(p => p.errorRatePct);
-
-      this.errorRateChartOption.set({
-        tooltip: { trigger: 'axis' },
-        grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-        xAxis: { type: 'category', data: timestamps, boundaryGap: false },
-        yAxis: { type: 'value', min: 0, name: '%' },
-        series: [
-          {
-            name: 'Error Rate (%)',
-            type: 'line',
-            data: values,
-            smooth: true,
-            lineStyle: { width: 2, color: '#EF4444' },
-            itemStyle: { color: '#EF4444' }
-          }
-        ]
-      });
-    });
-  }
-
-  ngOnDestroy(): void {
-    this.subs.unsubscribe();
   }
 }

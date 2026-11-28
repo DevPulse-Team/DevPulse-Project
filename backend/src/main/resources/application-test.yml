@@ -1,8 +1,8 @@
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/devpulse_test
-    username: devpulse
-    password: devpulse_secure_password_dev
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/devpulse_test}
+    username: ${SPRING_DATASOURCE_USERNAME:devpulse}
+    password: ${SPRING_DATASOURCE_PASSWORD:devpulse_secure_password_dev}
   flyway:
     enabled: true
   jpa:

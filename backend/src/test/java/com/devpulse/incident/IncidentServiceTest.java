@@ -79,7 +79,7 @@ class IncidentServiceTest {
         owner.setDisplayName("Owner");
         owner.setRole(UserRole.USER);
 
-        ownerPrincipal = new UserPrincipal(owner.getId(), owner.getEmail(), owner.getRole(), 1L, true);
+        ownerPrincipal = new UserPrincipal(owner);
 
         monitor = new Monitor();
         monitor.setId(UUID.randomUUID());
@@ -99,8 +99,8 @@ class IncidentServiceTest {
         var page = incidentService.listIncidents(null, null, null, null, null, null, PageRequest.of(0, 20), ownerPrincipal, null);
 
         assertNotNull(page);
-        assertEquals(1, page.items().size());
-        assertEquals(incident.getTitle(), page.items().get(0).title());
+        assertEquals(1, page.content().size());
+        assertEquals(incident.getTitle(), page.content().get(0).title());
     }
 
     @Test

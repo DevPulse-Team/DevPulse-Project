@@ -2,7 +2,7 @@ package com.devpulse.monitor.controller;
 
 import com.devpulse.auth.security.CurrentUser;
 import com.devpulse.auth.security.UserPrincipal;
-import com.devpulse.common.dto.PageResponse;
+import com.devpulse.common.response.PageResponse;
 import com.devpulse.monitor.dto.CreateMonitorRequest;
 import com.devpulse.monitor.dto.MonitorResponse;
 import com.devpulse.monitor.dto.MonitorSummaryResponse;
@@ -42,12 +42,13 @@ public class MonitorController {
     public ResponseEntity<PageResponse<MonitorSummaryResponse>> listMonitors(
             @RequestParam(required = false) MonitorStatus status,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) String q,
             @RequestParam(required = false) String scope,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable,
             @CurrentUser UserPrincipal currentUser
     ) {
         PageResponse<MonitorSummaryResponse> response = monitorService.listMonitors(
-                status, search, scope, pageable, currentUser
+                status, (q != null && !q.isBlank() ? q : search), scope, pageable, currentUser
         );
         return ResponseEntity.ok(response);
     }

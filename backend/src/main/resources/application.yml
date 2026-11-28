@@ -7,6 +7,11 @@ spring:
     virtual:
       enabled: false
 
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+
   jpa:
     open-in-view: false
     hibernate:
@@ -43,6 +48,9 @@ server:
 management:
   server:
     port: 8081
+  health:
+    mail:
+      enabled: false # SMTP is optional (in-app notifications still work); it must not mark the service DOWN
   endpoints:
     web:
       exposure:
@@ -79,7 +87,7 @@ devpulse:
       allowed-ports: 80,443,8080,8443
       allow-private-targets: false
     jwt:
-      secret: ${DEVPULSE_JWT_SECRET:c3VwZXJfc2VjcmV0X2p3dF9rZXlfYXRsZWFzdF8zMl9ieXRlc19sb25n}
+      secret: ${DEVPULSE_JWT_SECRET:}
       access-ttl: PT15M
       refresh-ttl: P7D
     login:
@@ -87,9 +95,11 @@ devpulse:
       lock-duration: PT15M
   invitation:
     ttl: P7D
+  mail:
+    from: ${DEVPULSE_MAIL_FROM:DevPulse <no-reply@devpulse.local>}
   cors:
     allowed-origins: ${DEVPULSE_CORS_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:80}
   bootstrap:
-    admin-email: ${DEVPULSE_ADMIN_EMAIL:admin@devpulse.io}
-    admin-password: ${DEVPULSE_ADMIN_PASSWORD:AdminPassword123!}
+    admin-email: ${DEVPULSE_ADMIN_EMAIL:}
+    admin-password: ${DEVPULSE_ADMIN_PASSWORD:}
 

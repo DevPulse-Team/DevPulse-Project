@@ -77,8 +77,8 @@ public class AlertService {
     }
 
     public AlertDto acknowledgeAlert(UUID id, UserPrincipal currentUser) {
-        boolean isAdmin = currentUser.getRole() == UserRole.ADMIN;
-        Alert alert = alertRepository.findByIdAndOwner(id, currentUser.getId(), isAdmin)
+        // Mutations are owner-only: ADMIN read access never extends to modifying another user's alert.
+        Alert alert = alertRepository.findByIdAndOwner(id, currentUser.getId(), false)
                 .orElseThrow(() -> new ResourceNotFoundException("Alert not found"));
 
         if (alert.getStatus() != AlertStatus.OPEN) {
@@ -108,8 +108,8 @@ public class AlertService {
     }
 
     public AlertDto resolveAlert(UUID id, UserPrincipal currentUser) {
-        boolean isAdmin = currentUser.getRole() == UserRole.ADMIN;
-        Alert alert = alertRepository.findByIdAndOwner(id, currentUser.getId(), isAdmin)
+        // Mutations are owner-only: ADMIN read access never extends to modifying another user's alert.
+        Alert alert = alertRepository.findByIdAndOwner(id, currentUser.getId(), false)
                 .orElseThrow(() -> new ResourceNotFoundException("Alert not found"));
 
         if (alert.getStatus() == AlertStatus.RESOLVED) {
@@ -141,7 +141,7 @@ public class AlertService {
 
     @Transactional(readOnly = true)
     public List<AlertRuleDto> getAlertRules(UUID monitorId, UserPrincipal currentUser) {
-        findMonitorOrThrow(monitorId, currentUser);
+        findMonitorOrThrow(monitorId, currentUser, true);
         return alertRuleRepository.findByMonitorId(monitorId).stream()
                 .map(AlertRuleDto::from)
                 .toList();
@@ -149,7 +149,7 @@ public class AlertService {
 
     public AlertRuleDto updateAlertRule(UUID monitorId, UUID ruleId, UpdateAlertRuleRequest request,
                                         UserPrincipal currentUser) {
-        findMonitorOrThrow(monitorId, currentUser);
+        findMonitorOrThrow(monitorId, currentUser, false);
 
         AlertRule rule = alertRuleRepository.findByIdAndMonitorId(ruleId, monitorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Alert rule not found"));
@@ -177,13 +177,13 @@ public class AlertService {
         return AlertRuleDto.from(alertRuleRepository.save(rule));
     }
 
-    private Monitor findMonitorOrThrow(UUID monitorId, UserPrincipal currentUser) {
+    private Monitor findMonitorOrThrow(UUID monitorId, UserPrincipal currentUser, boolean allowAdminRead) {
         Monitor monitor = monitorRepository.findByIdAndDeletedAtIsNull(monitorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Monitor not found"));
 
         boolean isOwner = monitor.getOwner().getId().equals(currentUser.getId());
-        boolean isAdmin = currentUser.getRole() == UserRole.ADMIN;
-        if (!isOwner && !isAdmin) {
+        boolean adminRead = allowAdminRead && currentUser.getRole() == UserRole.ADMIN;
+        if (!isOwner && !adminRead) {
             throw new ResourceNotFoundException("Monitor not found");
         }
         return monitor;

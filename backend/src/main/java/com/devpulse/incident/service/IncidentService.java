@@ -90,8 +90,8 @@ public class IncidentService {
     }
 
     public IncidentDetailDto acknowledgeIncident(UUID id, UserPrincipal currentUser) {
-        boolean isAdmin = currentUser.getRole() == UserRole.ADMIN;
-        Incident incident = incidentRepository.findByIdAndOwner(id, currentUser.getId(), isAdmin)
+        // Mutations are owner-only: ADMIN read access never extends to modifying another user's incident.
+        Incident incident = incidentRepository.findByIdAndOwner(id, currentUser.getId(), false)
                 .orElseThrow(() -> new ResourceNotFoundException("Incident not found"));
 
         if (incident.getStatus() != IncidentStatus.OPEN) {
@@ -125,8 +125,8 @@ public class IncidentService {
     }
 
     public IncidentDetailDto resolveIncident(UUID id, UserPrincipal currentUser) {
-        boolean isAdmin = currentUser.getRole() == UserRole.ADMIN;
-        Incident incident = incidentRepository.findByIdAndOwner(id, currentUser.getId(), isAdmin)
+        // Mutations are owner-only: ADMIN read access never extends to modifying another user's incident.
+        Incident incident = incidentRepository.findByIdAndOwner(id, currentUser.getId(), false)
                 .orElseThrow(() -> new ResourceNotFoundException("Incident not found"));
 
         if (incident.getStatus() == IncidentStatus.RESOLVED) {
@@ -187,6 +187,11 @@ public class IncidentService {
         );
 
         return buildIncidentDetail(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public long countActiveForMonitors(java.util.Collection<UUID> monitorIds) {
+        return monitorIds.isEmpty() ? 0 : incidentRepository.countUnresolvedByMonitorIds(monitorIds);
     }
 
     @Transactional(readOnly = true)

@@ -8,6 +8,7 @@ import com.devpulse.common.response.PageResponse;
 import com.devpulse.common.exception.ResourceNotFoundException;
 import com.devpulse.incident.model.Incident;
 import com.devpulse.monitor.model.Monitor;
+import com.devpulse.notification.email.NotificationEmailRequestedEvent;
 import com.devpulse.notification.dto.NotificationDto;
 import com.devpulse.notification.dto.UnreadCountResponse;
 import com.devpulse.notification.model.Notification;
@@ -22,6 +23,7 @@ import com.devpulse.realtime.model.RealtimeEventType;
 import com.devpulse.realtime.publisher.RealtimePublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -40,13 +42,16 @@ public class NotificationService {
     private final NotificationRepository notificationRepository;
     private final UserSettingsRepository userSettingsRepository;
     private final RealtimePublisher realtimePublisher;
+    private final ApplicationEventPublisher eventPublisher;
 
     public NotificationService(NotificationRepository notificationRepository,
                                UserSettingsRepository userSettingsRepository,
-                               RealtimePublisher realtimePublisher) {
+                               RealtimePublisher realtimePublisher,
+                               ApplicationEventPublisher eventPublisher) {
         this.notificationRepository = notificationRepository;
         this.userSettingsRepository = userSettingsRepository;
         this.realtimePublisher = realtimePublisher;
+        this.eventPublisher = eventPublisher;
     }
 
     public void createNotification(User user, NotificationType type, Severity severity, String title,
@@ -77,6 +82,11 @@ public class NotificationService {
 
         Notification saved = notificationRepository.save(notification);
         log.debug("Created notification {} for user {}", saved.getId(), user.getId());
+
+        if (emailRequested) {
+            // Delivered after commit on the bounded mail executor (EmailSender).
+            eventPublisher.publishEvent(new NotificationEmailRequestedEvent(saved.getId()));
+        }
 
         if (inApp) {
             NotificationCreatedPayload payload = new NotificationCreatedPayload(

@@ -8,7 +8,8 @@ import com.devpulse.auth.model.User;
 import com.devpulse.auth.model.UserRole;
 import com.devpulse.auth.repository.UserRepository;
 import com.devpulse.auth.security.UserPrincipal;
-import com.devpulse.common.dto.PageResponse;
+import com.devpulse.check.service.CheckHistoryService;
+import com.devpulse.common.response.PageResponse;
 import com.devpulse.common.exception.BusinessRuleException;
 import com.devpulse.common.exception.ErrorCode;
 import com.devpulse.common.exception.ResourceNotFoundException;
@@ -45,6 +46,7 @@ public class MonitorService {
     private final SettingsService settingsService;
     private final UrlValidator urlValidator;
     private final AlertRuleRepository alertRuleRepository;
+    private final CheckHistoryService checkHistoryService;
     private final int maxMonitorsPerUser;
 
     public MonitorService(
@@ -54,6 +56,7 @@ public class MonitorService {
             SettingsService settingsService,
             UrlValidator urlValidator,
             AlertRuleRepository alertRuleRepository,
+            CheckHistoryService checkHistoryService,
             @Value("${devpulse.limits.max-monitors-per-user:50}") int maxMonitorsPerUser
     ) {
         this.monitorRepository = monitorRepository;
@@ -62,6 +65,7 @@ public class MonitorService {
         this.settingsService = settingsService;
         this.urlValidator = urlValidator;
         this.alertRuleRepository = alertRuleRepository;
+        this.checkHistoryService = checkHistoryService;
         this.maxMonitorsPerUser = maxMonitorsPerUser;
     }
 
@@ -73,7 +77,7 @@ public class MonitorService {
         // 1. Check max monitors limit
         long existingCount = monitorRepository.countByOwnerAndDeletedAtIsNull(owner);
         if (existingCount >= maxMonitorsPerUser) {
-            throw new BusinessRuleException(ErrorCode.LIMIT_EXCEEDED,
+            throw new BusinessRuleException(ErrorCode.MONITOR_LIMIT_REACHED,
                     "Maximum monitors limit reached (" + maxMonitorsPerUser + ")");
         }
 
@@ -90,7 +94,7 @@ public class MonitorService {
         String expectedCodes = request.expectedStatusCodes() != null && !request.expectedStatusCodes().isBlank()
                 ? request.expectedStatusCodes().trim() : "200-299";
         if (!ExpectedStatusParser.isValidPattern(expectedCodes)) {
-            throw new BusinessRuleException(ErrorCode.VALIDATION_ERROR,
+            throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED,
                     "Invalid expected status codes pattern: " + expectedCodes);
         }
 
@@ -102,7 +106,7 @@ public class MonitorService {
         int intervalSeconds = request.intervalSeconds() != null
                 ? request.intervalSeconds() : userSettings.getDefaultIntervalSeconds();
         if (intervalSeconds < minInterval) {
-            throw new BusinessRuleException(ErrorCode.VALIDATION_ERROR,
+            throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED,
                     "Interval cannot be less than system minimum of " + minInterval + " seconds");
         }
 
@@ -115,7 +119,7 @@ public class MonitorService {
 
         // 6. Enforce timeout < interval * 1000
         if (timeoutMs >= intervalSeconds * 1000) {
-            throw new BusinessRuleException(ErrorCode.VALIDATION_ERROR,
+            throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED,
                     "Timeout (" + timeoutMs + "ms) must be strictly less than interval (" + intervalSeconds + "s)");
         }
 
@@ -192,7 +196,9 @@ public class MonitorService {
             page = monitorRepository.findAllByOwner(user, status, search, pageable);
         }
 
-        return PageResponse.from(page.map(MonitorSummaryResponse::from));
+        java.util.Map<UUID, Double> uptime = checkHistoryService.uptimePctSince(
+                page.getContent().stream().map(Monitor::getId).toList(), Instant.now().minus(java.time.Duration.ofHours(24)));
+        return PageResponse.from(page.map(m -> MonitorSummaryResponse.from(m, uptime.get(m.getId()))));
     }
 
     @Transactional(readOnly = true)
@@ -204,6 +210,12 @@ public class MonitorService {
     @Transactional
     public MonitorResponse updateMonitor(UUID id, UpdateMonitorRequest request, UserPrincipal currentUser) {
         Monitor monitor = findMonitorForModification(id, currentUser);
+
+        // Optimistic locking: the client must edit the version it last read.
+        if (!monitor.getVersion().equals(request.version())) {
+            throw new BusinessRuleException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                    "This monitor was changed by someone else. Reload it and apply your changes again.");
+        }
 
         // Check name uniqueness if changed
         if (monitorRepository.existsByOwnerAndNameIgnoreCaseAndIdNotAndDeletedAtIsNull(monitor.getOwner(), request.name().trim(), id)) {
@@ -218,18 +230,18 @@ public class MonitorService {
         String expectedCodes = request.expectedStatusCodes() != null && !request.expectedStatusCodes().isBlank()
                 ? request.expectedStatusCodes().trim() : "200-299";
         if (!ExpectedStatusParser.isValidPattern(expectedCodes)) {
-            throw new BusinessRuleException(ErrorCode.VALIDATION_ERROR,
+            throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED,
                     "Invalid expected status codes pattern: " + expectedCodes);
         }
 
         int minInterval = settingsService.getSystemMinIntervalSeconds();
         if (request.intervalSeconds() < minInterval) {
-            throw new BusinessRuleException(ErrorCode.VALIDATION_ERROR,
+            throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED,
                     "Interval cannot be less than system minimum of " + minInterval + " seconds");
         }
 
         if (request.timeoutMs() >= request.intervalSeconds() * 1000) {
-            throw new BusinessRuleException(ErrorCode.VALIDATION_ERROR,
+            throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED,
                     "Timeout (" + request.timeoutMs() + "ms) must be strictly less than interval (" + request.intervalSeconds() + "s)");
         }
 

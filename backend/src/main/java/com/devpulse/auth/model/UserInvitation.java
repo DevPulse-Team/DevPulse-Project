@@ -1,5 +1,7 @@
 package com.devpulse.auth.model;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.UUID;
@@ -19,6 +21,7 @@ public class UserInvitation {
     @Column(nullable = false, length = 10)
     private UserRole role;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "token_hash", nullable = false, unique = true, length = 64)
     private String tokenHash;
 

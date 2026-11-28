@@ -1,671 +1,530 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Router, RouterLink } from '@angular/router';
+import { forkJoin } from 'rxjs';
 import { MonitorService } from '../../../core/services/monitor.service';
 import { CheckService } from '../../../core/services/check.service';
 import { AlertService } from '../../../core/services/alert.service';
 import { IncidentService } from '../../../core/services/incident.service';
+import { AnalyticsService } from '../../../core/services/analytics.service';
+import { RealtimeService } from '../../../core/services/realtime.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { Monitor } from '../../../core/models/monitor.model';
 import { CheckResult, CheckStatus } from '../../../core/models/check.model';
-import { AlertRule } from '../../../core/models/alert.model';
+import { AlertRule, UpdateAlertRuleRequest } from '../../../core/models/alert.model';
 import { Incident } from '../../../core/models/incident.model';
+import { AnalyticsSummary, AvailabilityPoint, LatencyPoint } from '../../../core/models/analytics.model';
+import { MetricUpdatedPayload, MonitorStatusChangedPayload } from '../../../core/models/realtime.model';
 import { StatusBadgeComponent } from '../../../shared/components/status-badge/status-badge.component';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
+import { ChartComponent } from '../../../shared/components/chart/chart.component';
+import { RangePickerComponent } from '../../../shared/components/range-picker/range-picker.component';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ErrorStateComponent } from '../../../shared/components/state/error-state.component';
+import { EChartsOption } from '../../../shared/utils/echarts-theme';
+import { NONE, RangeKey, bucketLabel, formatAgo, formatMs, formatPct, rangeLong } from '../../../shared/utils/format';
+import { AlertRuleCardComponent } from './alert-rule-card.component';
 
 type DetailsTab = 'overview' | 'history' | 'alert-rules' | 'incidents';
+const PULSE_SIZE = 60;
 
 @Component({
   selector: 'app-monitor-details',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, StatusBadgeComponent, ModalComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [DatePipe, RouterLink, StatusBadgeComponent, ModalComponent, ChartComponent, RangePickerComponent,
+    PaginationComponent, ErrorStateComponent, AlertRuleCardComponent],
   template: `
-    @if (loading()) {
-      <div class="p-12 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-        <div class="inline-block animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full mb-3"></div>
-        <div>Loading monitor details...</div>
-      </div>
-    } @else if (monitor(); as m) {
-      <div class="space-y-6">
-        <!-- Top breadcrumb & Actions -->
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <div class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400 mb-1">
-              <a routerLink="/monitors" class="hover:text-primary-600 dark:hover:text-primary-400">Monitors</a>
-              <span>/</span>
-              <span class="text-gray-900 dark:text-white font-medium">{{ m.name }}</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ m.name }}</h1>
+    @if (loadError(); as err) {
+      <app-error-state title="This monitor could not be loaded" [traceId]="err.traceId" (retry)="loadMonitor()"></app-error-state>
+    } @else if (!monitor()) {
+      <div class="space-y-3"><div class="skeleton h-4 w-24"></div><div class="skeleton h-8 w-72"></div><div class="skeleton h-4 w-96"></div></div>
+    } @else {
+      @let m = monitor()!;
+      <nav aria-label="Breadcrumb" class="mb-3 text-sm">
+        <a routerLink="/monitors" class="text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white">Monitors</a>
+      </nav>
+
+      <header class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-3">
+            <h1 class="truncate text-[1.75rem] font-semibold text-gray-900 dark:text-white">{{ m.name }}</h1>
+            @if (m.enabled) {
               <app-status-badge [status]="m.status"></app-status-badge>
-              @if (!m.enabled) {
-                <span class="text-xs font-medium text-gray-400 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded">Paused</span>
-              }
-            </div>
-            <a [href]="m.url" target="_blank" rel="noopener noreferrer" class="text-sm font-mono text-primary-600 dark:text-primary-400 hover:underline flex items-center gap-1 mt-1">
-              {{ m.url }}
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
-            </a>
+            } @else {
+              <span class="rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 ring-1 ring-inset ring-gray-500/20 dark:bg-gray-700 dark:text-gray-300">Paused</span>
+            }
           </div>
-
-          <div class="flex items-center gap-2">
-            <button
-              (click)="togglePause()"
-              type="button"
-              class="px-3.5 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700 transition-colors"
-            >
-              {{ m.enabled ? 'Pause' : 'Resume' }}
-            </button>
-            <a
-              [routerLink]="['/monitors', m.id, 'edit']"
-              class="px-3.5 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700 transition-colors"
-            >
-              Edit
-            </a>
-            <button
-              (click)="isDeleteModalOpen.set(true)"
-              type="button"
-              class="px-3.5 py-2 text-sm font-medium text-red-600 bg-white border border-red-300 rounded-lg hover:bg-red-50 dark:bg-gray-800 dark:text-red-400 dark:border-red-800 dark:hover:bg-gray-700 transition-colors"
-            >
-              Delete
-            </button>
-          </div>
+          <p class="mt-1 break-all text-sm text-gray-600 dark:text-gray-300">
+            <span class="font-medium text-gray-500 dark:text-gray-400">{{ m.httpMethod }}</span> {{ m.url }}
+          </p>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            @if (m.enabled) {
+              Checked {{ formatAgo(m.lastCheckedAt).toLowerCase() }}, every {{ m.intervalSeconds }} seconds.
+              @if (m.statusChangedAt) { {{ statusLabel(m.status) }} since {{ m.statusChangedAt | date: 'MMM d, HH:mm' }}. }
+            } @else {
+              Paused. No checks run until you resume it.
+            }
+          </p>
         </div>
-
-        <!-- Navigation Tabs -->
-        <div class="border-b border-gray-200 dark:border-gray-700">
-          <ul class="flex flex-wrap -mb-px text-sm font-medium text-center text-gray-500 dark:text-gray-400">
-            <li class="me-2">
-              <button
-                (click)="switchTab('overview')"
-                [class.text-primary-600]="activeTab() === 'overview'"
-                [class.border-primary-600]="activeTab() === 'overview'"
-                [class.dark:text-primary-500]="activeTab() === 'overview'"
-                [class.dark:border-primary-500]="activeTab() === 'overview'"
-                class="inline-block p-4 border-b-2 border-transparent rounded-t-lg hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300"
-              >
-                Overview
-              </button>
-            </li>
-            <li class="me-2">
-              <button
-                (click)="switchTab('history')"
-                [class.text-primary-600]="activeTab() === 'history'"
-                [class.border-primary-600]="activeTab() === 'history'"
-                [class.dark:text-primary-500]="activeTab() === 'history'"
-                [class.dark:border-primary-500]="activeTab() === 'history'"
-                class="inline-block p-4 border-b-2 border-transparent rounded-t-lg hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300"
-              >
-                History
-              </button>
-            </li>
-            <li class="me-2">
-              <button
-                (click)="switchTab('alert-rules')"
-                [class.text-primary-600]="activeTab() === 'alert-rules'"
-                [class.border-primary-600]="activeTab() === 'alert-rules'"
-                [class.dark:text-primary-500]="activeTab() === 'alert-rules'"
-                [class.dark:border-primary-500]="activeTab() === 'alert-rules'"
-                class="inline-block p-4 border-b-2 border-transparent rounded-t-lg hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300"
-              >
-                Alert Rules
-              </button>
-            </li>
-            <li class="me-2">
-              <button
-                (click)="switchTab('incidents')"
-                [class.text-primary-600]="activeTab() === 'incidents'"
-                [class.border-primary-600]="activeTab() === 'incidents'"
-                [class.dark:text-primary-500]="activeTab() === 'incidents'"
-                [class.dark:border-primary-500]="activeTab() === 'incidents'"
-                class="inline-block p-4 border-b-2 border-transparent rounded-t-lg hover:text-gray-600 hover:border-gray-300 dark:hover:text-gray-300"
-              >
-                Incidents
-              </button>
-            </li>
-          </ul>
+        <div class="flex shrink-0 flex-wrap gap-2">
+          <button type="button" class="btn btn-secondary" (click)="togglePause()" [disabled]="busy()">{{ m.enabled ? 'Pause' : 'Resume' }}</button>
+          <a [routerLink]="['/monitors', m.id, 'edit']" class="btn btn-secondary">Edit</a>
+          <button type="button" class="btn btn-secondary text-red-700! dark:text-red-300!" (click)="deleteOpen.set(true)">Delete</button>
         </div>
+      </header>
 
-        <!-- Tab Content -->
+      <!-- Pulse strip: the last checks, oldest to newest. -->
+      <section class="mt-6" aria-labelledby="pulse-title">
+        <div class="mb-2 flex items-baseline justify-between text-xs text-gray-500 dark:text-gray-400">
+          <h2 id="pulse-title">Last {{ pulse().length || PULSE_SIZE }} checks</h2>
+          <span>{{ pulseSummary() }}</span>
+        </div>
+        <div class="flex h-9 items-stretch gap-[3px]" role="img" [attr.aria-label]="pulseSummary()">
+          @for (slot of pulseSlots(); track $index) {
+            <span class="flex-1 rounded-[3px]" [class]="pulseTone(slot)" [attr.title]="slot ? (slot.checkedAt | date: 'MMM d, HH:mm:ss') + ', ' + statusLabel(slot.status) + ', ' + formatMs(slot.latencyMs) : null"></span>
+          }
+        </div>
+      </section>
+
+      <div class="tabs mt-8" role="tablist" aria-label="Monitor sections">
+        @for (t of tabs; track t.key) {
+          <button type="button" role="tab" class="tab" [class.tab-active]="activeTab() === t.key"
+                  [attr.aria-selected]="activeTab() === t.key" (click)="switchTab(t.key)">{{ t.label }}</button>
+        }
+      </div>
+
+      <div class="mt-6" role="tabpanel">
         @switch (activeTab()) {
           @case ('overview') {
-            <!-- KPI Grid -->
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-                <span class="text-xs text-gray-500 dark:text-gray-400 uppercase font-medium">Last Latency</span>
-                <div class="text-2xl font-bold font-mono text-gray-900 dark:text-white mt-1">
-                  {{ m.lastLatencyMs !== null ? m.lastLatencyMs + ' ms' : '—' }}
-                </div>
+            <div class="space-y-6">
+              <div class="flex justify-end">
+                <app-range-picker [value]="range()" (valueChange)="setRange($event)" label="Overview time range"></app-range-picker>
               </div>
-
-              <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-                <span class="text-xs text-gray-500 dark:text-gray-400 uppercase font-medium">Last HTTP Code</span>
-                <div class="text-2xl font-bold font-mono text-gray-900 dark:text-white mt-1">
-                  {{ m.lastHttpStatus !== null ? m.lastHttpStatus : '—' }}
-                </div>
+              <section class="panel grid grid-cols-2 md:grid-cols-5" aria-label="Key figures">
+                @for (r of readouts(); track r.label; let i = $index) {
+                  <div class="border-gray-200 p-5 dark:border-gray-700" [class.md:border-l]="i > 0">
+                    <p class="text-[0.8125rem] text-gray-500 dark:text-gray-400">{{ r.label }}</p>
+                    <p class="tabular mt-1.5 text-[1.375rem] font-semibold text-gray-900 dark:text-white">{{ r.value }}</p>
+                  </div>
+                }
+              </section>
+              <div class="grid gap-6 lg:grid-cols-2">
+                <section class="panel">
+                  <div class="panel-head"><h2 class="panel-title">Response time</h2><span class="panel-note">Average and P95</span></div>
+                  <div class="px-3 pb-3">
+                    <app-chart [options]="latencyOption()" height="240px" [loading]="latency() === null" [empty]="latencyEmpty()"
+                               [ariaLabel]="'Response time for ' + m.name + ' over ' + rangeText()"></app-chart>
+                  </div>
+                </section>
+                <section class="panel">
+                  <div class="panel-head"><h2 class="panel-title">Availability</h2><span class="panel-note">Share of checks not down</span></div>
+                  <div class="px-3 pb-3">
+                    <app-chart [options]="availabilityOption()" height="240px" [loading]="availability() === null" [empty]="availabilityEmpty()"
+                               [ariaLabel]="'Availability for ' + m.name + ' over ' + rangeText()"></app-chart>
+                  </div>
+                </section>
               </div>
-
-              <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-                <span class="text-xs text-gray-500 dark:text-gray-400 uppercase font-medium">Check Interval</span>
-                <div class="text-2xl font-bold font-mono text-gray-900 dark:text-white mt-1">
-                  {{ m.intervalSeconds }} s
-                </div>
-              </div>
-
-              <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-                <span class="text-xs text-gray-500 dark:text-gray-400 uppercase font-medium">Timeout</span>
-                <div class="text-2xl font-bold font-mono text-gray-900 dark:text-white mt-1">
-                  {{ m.timeoutMs }} ms
-                </div>
-              </div>
-            </div>
-
-            <!-- Configuration Summary Card -->
-            <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 shadow-sm">
-              <h3 class="text-base font-semibold text-gray-900 dark:text-white mb-4">Verification Configuration</h3>
-              <dl class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4 text-sm">
-                <div class="flex justify-between py-2 border-b border-gray-100 dark:border-gray-700">
-                  <dt class="text-gray-500 dark:text-gray-400">HTTP Method</dt>
-                  <dd class="font-medium text-gray-900 dark:text-white">{{ m.httpMethod }}</dd>
-                </div>
-                <div class="flex justify-between py-2 border-b border-gray-100 dark:border-gray-700">
-                  <dt class="text-gray-500 dark:text-gray-400">Expected Status Codes</dt>
-                  <dd class="font-medium font-mono text-gray-900 dark:text-white">{{ m.expectedStatusCodes }}</dd>
-                </div>
-                <div class="flex justify-between py-2 border-b border-gray-100 dark:border-gray-700">
-                  <dt class="text-gray-500 dark:text-gray-400">Follow Redirects</dt>
-                  <dd class="font-medium text-gray-900 dark:text-white">{{ m.followRedirects ? 'Yes (up to 5 hops)' : 'No' }}</dd>
-                </div>
-                <div class="flex justify-between py-2 border-b border-gray-100 dark:border-gray-700">
-                  <dt class="text-gray-500 dark:text-gray-400">Failure Threshold</dt>
-                  <dd class="font-medium text-gray-900 dark:text-white">{{ m.failureThreshold }} consecutive</dd>
-                </div>
-                <div class="flex justify-between py-2 border-b border-gray-100 dark:border-gray-700">
-                  <dt class="text-gray-500 dark:text-gray-400">Latency Threshold (Degraded)</dt>
-                  <dd class="font-medium font-mono text-gray-900 dark:text-white">{{ m.latencyThresholdMs }} ms</dd>
-                </div>
-                <div class="flex justify-between py-2 border-b border-gray-100 dark:border-gray-700">
-                  <dt class="text-gray-500 dark:text-gray-400">Expected Keyword</dt>
-                  <dd class="font-medium text-gray-900 dark:text-white">{{ m.expectedKeyword || 'None' }}</dd>
-                </div>
-              </dl>
+              <section class="panel">
+                <div class="panel-head"><h2 class="panel-title">Check configuration</h2></div>
+                <dl class="grid gap-x-8 px-5 pb-5 text-sm sm:grid-cols-2">
+                  @for (row of config(); track row.label) {
+                    <div class="flex justify-between gap-4 border-b border-gray-100 py-2.5 dark:border-gray-700/60">
+                      <dt class="text-gray-500 dark:text-gray-400">{{ row.label }}</dt>
+                      <dd class="text-right text-gray-900 dark:text-white">{{ row.value }}</dd>
+                    </div>
+                  }
+                </dl>
+              </section>
             </div>
           }
 
           @case ('history') {
-            <!-- Check History Tab -->
-            <div class="space-y-4">
-              <!-- Filter Controls -->
-              <div class="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-                <div class="flex items-center gap-3">
-                  <label class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</label>
-                  <select
-                    [(ngModel)]="historyStatusFilter"
-                    (ngModelChange)="onHistoryFilterChange()"
-                    class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary-500 focus:border-primary-500 block p-2 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  >
-                    <option value="">All Statuses</option>
-                    <option value="UP">UP</option>
-                    <option value="DEGRADED">DEGRADED</option>
-                    <option value="DOWN">DOWN</option>
-                  </select>
-                </div>
-
-                <button
-                  (click)="loadChecks()"
-                  type="button"
-                  class="px-3 py-2 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 flex items-center gap-1.5"
-                >
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                  Refresh
-                </button>
+            <section class="panel overflow-hidden">
+              <div class="flex flex-wrap items-center gap-1.5 border-b border-gray-100 px-5 py-3 dark:border-gray-700/60" role="radiogroup" aria-label="Filter checks by result">
+                @for (f of historyFilters; track f.value) {
+                  <button type="button" role="radio" [attr.aria-checked]="historyStatus() === f.value" (click)="setHistoryStatus(f.value)"
+                          class="h-8 rounded-full px-3 text-[0.8125rem] font-medium ring-1 ring-inset"
+                          [class]="historyStatus() === f.value ? 'bg-gray-900 text-white ring-gray-900 dark:bg-white dark:text-gray-900 dark:ring-white' : 'text-gray-600 ring-gray-300 hover:bg-gray-100 dark:text-gray-300 dark:ring-gray-600 dark:hover:bg-gray-700'">
+                    {{ f.label }}
+                  </button>
+                }
               </div>
-
-              <!-- History Data Table -->
-              @if (historyLoading()) {
-                <div class="p-8 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-                  <div class="inline-block animate-spin w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full mb-2"></div>
-                  <div>Loading verification history...</div>
-                </div>
-              } @else if (checks().length === 0) {
-                <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-                  <div class="w-12 h-12 mx-auto mb-3 text-gray-400">
-                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                  </div>
-                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">No check results recorded</h3>
-                  <p class="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
-                    The automatic verification engine will record results as checks are scheduled and executed.
-                  </p>
-                </div>
+              @if (checks() === null) {
+                <div class="space-y-3 p-5">@for (i of [1,2,3,4]; track i) { <div class="skeleton h-4 w-full"></div> }</div>
+              } @else if (checks()!.length === 0) {
+                <p class="px-5 py-10 text-center text-sm text-gray-500 dark:text-gray-400">
+                  {{ historyStatus() ? 'No checks with this result.' : 'No checks yet. The first one runs within a few seconds of creating or resuming a monitor.' }}
+                </p>
               } @else {
-                <div class="overflow-x-auto bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-                  <table class="w-full text-sm text-left text-gray-500 dark:text-gray-400">
-                    <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700/50 dark:text-gray-300 border-b border-gray-200 dark:border-gray-700">
-                      <tr>
-                        <th scope="col" class="px-6 py-3">Checked At</th>
-                        <th scope="col" class="px-6 py-3">Status</th>
-                        <th scope="col" class="px-6 py-3">HTTP Code</th>
-                        <th scope="col" class="px-6 py-3">Latency</th>
-                        <th scope="col" class="px-6 py-3">Details / Error</th>
-                        <th scope="col" class="px-6 py-3">Hops</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                <div class="overflow-x-auto">
+                  <table class="data-table">
+                    <thead><tr><th scope="col">Checked at</th><th scope="col">Result</th><th scope="col" class="text-right">HTTP</th><th scope="col" class="text-right">Latency</th><th scope="col">Detail</th></tr></thead>
+                    <tbody>
                       @for (c of checks(); track c.id) {
-                        <tr class="hover:bg-gray-50 dark:hover:bg-gray-750">
-                          <td class="px-6 py-3.5 whitespace-nowrap text-xs text-gray-700 dark:text-gray-300">
-                            {{ c.checkedAt | date:'medium' }}
-                          </td>
-                          <td class="px-6 py-3.5 whitespace-nowrap">
-                            <app-status-badge [status]="c.status"></app-status-badge>
-                          </td>
-                          <td class="px-6 py-3.5 whitespace-nowrap font-mono font-medium">
-                            {{ c.httpStatus !== null ? c.httpStatus : '—' }}
-                          </td>
-                          <td class="px-6 py-3.5 whitespace-nowrap font-mono">
-                            {{ c.latencyMs !== null ? c.latencyMs + ' ms' : '—' }}
-                          </td>
-                          <td class="px-6 py-3.5 text-xs text-gray-500 dark:text-gray-400">
-                            {{ c.errorMessage || 'OK' }}
-                          </td>
-                          <td class="px-6 py-3.5 whitespace-nowrap text-xs text-gray-400">
-                            {{ c.redirectCount }}
+                        <tr>
+                          <td class="whitespace-nowrap"><time [attr.datetime]="c.checkedAt">{{ c.checkedAt | date: 'MMM d, HH:mm:ss' }}</time></td>
+                          <td><app-status-badge [status]="c.status"></app-status-badge></td>
+                          <td class="text-right">{{ c.httpStatus ?? NONE }}</td>
+                          <td class="text-right">{{ formatMs(c.latencyMs) }}</td>
+                          <td class="max-w-md text-gray-600 dark:text-gray-300">
+                            {{ c.errorMessage || (c.redirectCount > 0 ? 'OK after ' + c.redirectCount + ' redirect' + (c.redirectCount > 1 ? 's' : '') : 'OK') }}
                           </td>
                         </tr>
                       }
                     </tbody>
                   </table>
                 </div>
-
-                <!-- Pagination controls -->
-                <div class="flex items-center justify-between px-2 text-xs text-gray-500 dark:text-gray-400">
-                  <div>Page {{ historyPage() + 1 }} of {{ totalHistoryPages() || 1 }}</div>
-                  <div class="flex gap-2">
-                    <button
-                      [disabled]="historyPage() === 0"
-                      (click)="onPageChange(historyPage() - 1)"
-                      class="px-3 py-1.5 bg-white border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-40 dark:bg-gray-800 dark:border-gray-700"
-                    >
-                      Previous
-                    </button>
-                    <button
-                      [disabled]="historyPage() + 1 >= totalHistoryPages()"
-                      (click)="onPageChange(historyPage() + 1)"
-                      class="px-3 py-1.5 bg-white border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-40 dark:bg-gray-800 dark:border-gray-700"
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
+                <app-pagination [page]="historyPage()" [size]="20" [total]="historyTotal()" (pageChange)="goToHistoryPage($event)"></app-pagination>
               }
-            </div>
+            </section>
           }
 
           @case ('alert-rules') {
-            <div class="space-y-4">
-              @if (rulesLoading()) {
-                <div class="p-8 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-                  <div class="inline-block animate-spin w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full mb-2"></div>
-                  <div>Loading alert rules...</div>
-                </div>
-              } @else if (alertRules().length === 0) {
-                <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">No alert rules</h3>
-                  <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">No alert rules configured for this monitor.</p>
-                </div>
-              } @else {
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  @for (rule of alertRules(); track rule.id) {
-                    <div class="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex flex-col justify-between">
-                      <div>
-                        <div class="flex items-center justify-between mb-3">
-                          <span class="text-xs font-mono font-bold uppercase text-gray-500 dark:text-gray-400">
-                            {{ formatRuleType(rule.ruleType) }}
-                          </span>
-                          <span
-                            [class.bg-red-100]="rule.severity === 'CRITICAL'"
-                            [class.text-red-800]="rule.severity === 'CRITICAL'"
-                            [class.dark:bg-red-900/40]="rule.severity === 'CRITICAL'"
-                            [class.dark:text-red-400]="rule.severity === 'CRITICAL'"
-                            [class.bg-amber-100]="rule.severity === 'WARNING'"
-                            [class.text-amber-800]="rule.severity === 'WARNING'"
-                            [class.dark:bg-amber-900/40]="rule.severity === 'WARNING'"
-                            [class.dark:text-amber-400]="rule.severity === 'WARNING'"
-                            class="px-2 py-0.5 rounded text-[10px] font-bold"
-                          >
-                            {{ rule.severity }}
-                          </span>
-                        </div>
-
-                        <div class="space-y-2 text-xs text-gray-600 dark:text-gray-300">
-                          @if (rule.thresholdValue !== undefined && rule.thresholdValue !== null) {
-                            <div class="flex justify-between">
-                              <span class="text-gray-500">Threshold:</span>
-                              <span class="font-mono font-semibold">{{ rule.thresholdValue }} {{ rule.ruleType === 'HIGH_ERROR_RATE' ? '%' : 'ms' }}</span>
-                            </div>
-                          }
-                          @if (rule.windowMinutes) {
-                            <div class="flex justify-between">
-                              <span class="text-gray-500">Window:</span>
-                              <span class="font-mono">{{ rule.windowMinutes }} min</span>
-                            </div>
-                          }
-                          @if (rule.minSamples) {
-                            <div class="flex justify-between">
-                              <span class="text-gray-500">Min samples:</span>
-                              <span class="font-mono">{{ rule.minSamples }}</span>
-                            </div>
-                          }
-                          <div class="flex justify-between">
-                            <span class="text-gray-500">Cooldown:</span>
-                            <span class="font-mono">{{ rule.cooldownSeconds }} s</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div class="mt-4 pt-3 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between">
-                        <span class="text-xs text-gray-500">Status</span>
-                        <button
-                          type="button"
-                          (click)="toggleRuleEnabled(rule)"
-                          class="px-3 py-1 text-xs font-medium rounded-lg transition-colors"
-                          [class.bg-green-100]="rule.enabled"
-                          [class.text-green-800]="rule.enabled"
-                          [class.dark:bg-green-900/40]="rule.enabled"
-                          [class.dark:text-green-400]="rule.enabled"
-                          [class.bg-gray-100]="!rule.enabled"
-                          [class.text-gray-600]="!rule.enabled"
-                          [class.dark:bg-gray-700]="!rule.enabled"
-                          [class.dark:text-gray-400]="!rule.enabled"
-                        >
-                          {{ rule.enabled ? 'Enabled' : 'Disabled' }}
-                        </button>
-                      </div>
-                    </div>
-                  }
-                </div>
-              }
-            </div>
+            @if (rules() === null) {
+              <div class="grid gap-4 md:grid-cols-3">@for (i of [1,2,3]; track i) { <div class="panel h-44"></div> }</div>
+            } @else {
+              <p class="mb-4 max-w-prose text-sm text-gray-600 dark:text-gray-300">Every monitor has these three rules. An alert opens when a rule fires, and repeats are suppressed for the cooldown.</p>
+              <div class="grid gap-4 md:grid-cols-3">
+                @for (rule of rules(); track rule.id) {
+                  <app-alert-rule-card [rule]="rule" [saving]="savingRuleId() === rule.id" (update)="updateRule(rule, $event)"></app-alert-rule-card>
+                }
+              </div>
+            }
           }
 
           @case ('incidents') {
-            <div class="space-y-4">
-              @if (incidentsLoading()) {
-                <div class="p-8 text-center text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-                  <div class="inline-block animate-spin w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full mb-2"></div>
-                  <div>Loading incidents...</div>
-                </div>
-              } @else if (monitorIncidents().length === 0) {
-                <div class="p-12 text-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-                  <div class="w-12 h-12 mx-auto mb-3 text-green-500">
-                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                  </div>
-                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">Zero Incidents</h3>
-                  <p class="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
-                    No active or historical outages recorded for this monitor.
-                  </p>
-                </div>
+            <section class="panel overflow-hidden">
+              @if (incidents() === null) {
+                <div class="space-y-3 p-5">@for (i of [1,2,3]; track i) { <div class="skeleton h-4 w-full"></div> }</div>
+              } @else if (incidents()!.length === 0) {
+                <p class="px-5 py-10 text-center text-sm text-gray-500 dark:text-gray-400">No incidents for this monitor. One opens when it goes down.</p>
               } @else {
-                <div class="overflow-x-auto bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-                  <table class="w-full text-sm text-left text-gray-500 dark:text-gray-400">
-                    <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700/50 dark:text-gray-300 border-b border-gray-200 dark:border-gray-700">
-                      <tr>
-                        <th scope="col" class="px-6 py-3">Incident</th>
-                        <th scope="col" class="px-6 py-3">Cause</th>
-                        <th scope="col" class="px-6 py-3">Status</th>
-                        <th scope="col" class="px-6 py-3">Started</th>
-                        <th scope="col" class="px-6 py-3">Duration</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-                      @for (inc of monitorIncidents(); track inc.id) {
-                        <tr class="hover:bg-gray-50 dark:hover:bg-gray-750">
-                          <td class="px-6 py-3.5 font-medium text-gray-900 dark:text-white">
-                            <a routerLink="/incidents" class="hover:underline text-primary-600 dark:text-primary-400">
-                              {{ inc.title }}
-                            </a>
+                <div class="overflow-x-auto">
+                  <table class="data-table">
+                    <thead><tr><th scope="col">Incident</th><th scope="col">State</th><th scope="col">Started</th><th scope="col" class="text-right">Duration</th></tr></thead>
+                    <tbody>
+                      @for (inc of incidents(); track inc.id) {
+                        <tr>
+                          <td><a [routerLink]="['/incidents', inc.id]" class="font-medium text-gray-900 hover:text-primary-700 dark:text-white dark:hover:text-primary-300">{{ inc.title }}</a></td>
+                          <td class="whitespace-nowrap">
+                            <span class="inline-flex items-center gap-1.5 text-sm"><span class="signal-dot" [class]="inc.status === 'RESOLVED' ? 'bg-green-500' : inc.status === 'ACKNOWLEDGED' ? 'bg-primary-500' : 'bg-red-500'" aria-hidden="true"></span>{{ lifecycle(inc.status) }}</span>
                           </td>
-                          <td class="px-6 py-3.5 font-mono text-xs">{{ inc.cause }}</td>
-                          <td class="px-6 py-3.5">
-                            @if (inc.status === 'OPEN') {
-                              <span class="px-2 py-0.5 text-xs font-semibold rounded border border-red-500 text-red-600 dark:text-red-400">OPEN</span>
-                            } @else if (inc.status === 'ACKNOWLEDGED') {
-                              <span class="px-2 py-0.5 text-xs font-semibold rounded bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-400">ACKNOWLEDGED</span>
-                            } @else {
-                              <span class="px-2 py-0.5 text-xs font-semibold rounded bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-400">RESOLVED</span>
-                            }
-                          </td>
-                          <td class="px-6 py-3.5 text-xs">{{ inc.startedAt | date:'medium' }}</td>
-                          <td class="px-6 py-3.5 text-xs font-mono">{{ formatDuration(inc.durationSeconds) }}</td>
+                          <td class="whitespace-nowrap">{{ inc.startedAt | date: 'MMM d, HH:mm' }}</td>
+                          <td class="text-right">{{ formatDuration(inc.durationSeconds) }}</td>
                         </tr>
                       }
                     </tbody>
                   </table>
                 </div>
               }
-            </div>
+            </section>
           }
         }
-
-        <!-- Delete Modal -->
-        <app-modal
-          [isOpen]="isDeleteModalOpen()"
-          title="Delete Monitor"
-          (closeModal)="isDeleteModalOpen.set(false)"
-        >
-          <div class="space-y-4">
-            <p class="text-sm text-gray-600 dark:text-gray-300">
-              Are you sure you want to delete
-              <strong class="text-gray-900 dark:text-white">"{{ m.name }}"</strong>?
-            </p>
-            <div class="flex justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
-              <button
-                (click)="isDeleteModalOpen.set(false)"
-                type="button"
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600"
-              >
-                Cancel
-              </button>
-              <button
-                (click)="executeDelete()"
-                type="button"
-                class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700"
-              >
-                Delete Monitor
-              </button>
-            </div>
-          </div>
-        </app-modal>
       </div>
+
+      <app-modal [isOpen]="deleteOpen()" title="Delete this monitor?" [showFooter]="true" (closed)="deleteOpen.set(false)">
+        <p><strong class="font-medium text-gray-900 dark:text-white">{{ m.name }}</strong> stops being checked and disappears from your dashboards. Its past alerts and incidents stay in history.</p>
+        <ng-container footer>
+          <button type="button" class="btn btn-secondary" (click)="deleteOpen.set(false)">Keep monitor</button>
+          <button type="button" class="btn btn-danger" [disabled]="busy()" (click)="executeDelete()">{{ busy() ? 'Deleting…' : 'Delete monitor' }}</button>
+        </ng-container>
+      </app-modal>
     }
   `
 })
 export class MonitorDetailsComponent implements OnInit {
-  private monitorService = inject(MonitorService);
-  private checkService = inject(CheckService);
-  private alertService = inject(AlertService);
-  private incidentService = inject(IncidentService);
-  private toastService = inject(ToastService);
-  private route = inject(ActivatedRoute);
-  private router = inject(Router);
+  /** Route parameter, bound through withComponentInputBinding(). */
+  readonly id = input.required<string>();
+
+  private readonly monitorService = inject(MonitorService);
+  private readonly checkService = inject(CheckService);
+  private readonly alertService = inject(AlertService);
+  private readonly incidentService = inject(IncidentService);
+  private readonly analyticsService = inject(AnalyticsService);
+  private readonly realtimeService = inject(RealtimeService);
+  private readonly toastService = inject(ToastService);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly NONE = NONE;
+  readonly PULSE_SIZE = PULSE_SIZE;
+  readonly formatMs = formatMs;
+  readonly formatAgo = formatAgo;
+
+  readonly tabs: { key: DetailsTab; label: string }[] = [
+    { key: 'overview', label: 'Overview' },
+    { key: 'history', label: 'History' },
+    { key: 'alert-rules', label: 'Alert rules' },
+    { key: 'incidents', label: 'Incidents' }
+  ];
+  readonly historyFilters: { value: '' | CheckStatus; label: string }[] = [
+    { value: '', label: 'All results' }, { value: 'DOWN', label: 'Down' }, { value: 'DEGRADED', label: 'Degraded' }, { value: 'UP', label: 'Up' }
+  ];
 
   readonly monitor = signal<Monitor | null>(null);
-  readonly loading = signal<boolean>(true);
+  readonly loadError = signal<{ traceId?: string } | null>(null);
   readonly activeTab = signal<DetailsTab>('overview');
-  readonly isDeleteModalOpen = signal<boolean>(false);
+  readonly busy = signal(false);
+  readonly deleteOpen = signal(false);
 
-  // History tab state
-  readonly checks = signal<CheckResult[]>([]);
-  readonly historyLoading = signal<boolean>(false);
-  readonly historyPage = signal<number>(0);
-  readonly totalHistoryPages = signal<number>(0);
-  historyStatusFilter: '' | CheckStatus = '';
+  readonly range = signal<RangeKey>('24h');
+  readonly summary = signal<AnalyticsSummary | null>(null);
+  readonly latency = signal<LatencyPoint[] | null>(null);
+  readonly availability = signal<AvailabilityPoint[] | null>(null);
+  readonly pulse = signal<CheckResult[]>([]);
 
-  // Alert Rules tab state
-  readonly alertRules = signal<AlertRule[]>([]);
-  readonly rulesLoading = signal<boolean>(false);
+  readonly checks = signal<CheckResult[] | null>(null);
+  readonly historyStatus = signal<'' | CheckStatus>('');
+  readonly historyPage = signal(0);
+  readonly historyTotal = signal(0);
 
-  // Incidents tab state
-  readonly monitorIncidents = signal<Incident[]>([]);
-  readonly incidentsLoading = signal<boolean>(false);
+  readonly rules = signal<AlertRule[] | null>(null);
+  readonly savingRuleId = signal<string | null>(null);
+  readonly incidents = signal<Incident[] | null>(null);
 
-  private monitorId!: string;
+  readonly rangeText = computed(() => rangeLong(this.range()));
+
+  /** Fixed number of slots so the strip never reflows; empty slots read as "no data". */
+  readonly pulseSlots = computed<(CheckResult | null)[]>(() => {
+    const oldestFirst = [...this.pulse()].reverse();
+    return [...Array(Math.max(0, PULSE_SIZE - oldestFirst.length)).fill(null), ...oldestFirst];
+  });
+
+  readonly pulseSummary = computed(() => {
+    const p = this.pulse();
+    if (p.length === 0) return 'No checks yet';
+    const down = p.filter(c => c.status === 'DOWN').length;
+    const degraded = p.filter(c => c.status === 'DEGRADED').length;
+    if (down === 0 && degraded === 0) return `All ${p.length} succeeded`;
+    return [down ? `${down} down` : '', degraded ? `${degraded} degraded` : ''].filter(Boolean).join(', ');
+  });
+
+  readonly readouts = computed(() => {
+    const s = this.summary();
+    const m = this.monitor();
+    return [
+      { label: 'Uptime', value: formatPct(s?.globalUptimePct) },
+      { label: 'Average', value: formatMs(s?.avgLatencyMs) },
+      { label: 'P95', value: formatMs(s?.p95LatencyMs) },
+      { label: 'Checks', value: s ? String(s.checksCount) : NONE },
+      { label: m?.lastHttpStatus ? `Last response, HTTP ${m.lastHttpStatus}` : 'Last response', value: formatMs(m?.lastLatencyMs) }
+    ];
+  });
+
+  readonly config = computed(() => {
+    const m = this.monitor();
+    if (!m) return [];
+    return [
+      { label: 'Expected status codes', value: m.expectedStatusCodes },
+      { label: 'Expected keyword', value: m.expectedKeyword || 'None' },
+      { label: 'Follows redirects', value: m.followRedirects ? 'Yes' : 'No' },
+      { label: 'Timeout', value: formatMs(m.timeoutMs) },
+      { label: 'Down after', value: `${m.failureThreshold} consecutive failure${m.failureThreshold > 1 ? 's' : ''}` },
+      { label: 'Degraded above', value: formatMs(m.latencyThresholdMs) }
+    ];
+  });
+
+  readonly latencyEmpty = computed(() => (this.latency() ?? []).every(p => p.avgMs === null));
+  readonly availabilityEmpty = computed(() => (this.availability() ?? []).every(p => p.totalChecks === 0));
+
+  readonly latencyOption = computed<EChartsOption>(() => {
+    const points = this.latency() ?? [];
+    return {
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => (v == null ? NONE : `${v} ms`) },
+      legend: { bottom: 0, left: 8 },
+      grid: { left: 8, right: 16, top: 12, bottom: 34, containLabel: true },
+      xAxis: { type: 'category', boundaryGap: false, data: points.map(p => bucketLabel(p.bucketStart, this.range())) },
+      yAxis: { type: 'value', axisLabel: { formatter: '{value} ms' } },
+      series: [
+        { name: 'Average', type: 'line', data: points.map(p => p.avgMs), areaStyle: { opacity: 0.08 } },
+        { name: 'P95', type: 'line', data: points.map(p => p.p95Ms), lineStyle: { type: 'dashed', width: 1.6 } }
+      ]
+    };
+  });
+
+  readonly availabilityOption = computed<EChartsOption>(() => {
+    const points = this.availability() ?? [];
+    return {
+      color: ['#18805a'],
+      tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => (v == null ? 'No checks' : `${v}%`) },
+      grid: { left: 8, right: 16, top: 12, bottom: 8, containLabel: true },
+      xAxis: { type: 'category', boundaryGap: false, data: points.map(p => bucketLabel(p.bucketStart, this.range())) },
+      yAxis: { type: 'value', max: 100, axisLabel: { formatter: '{value}%' } },
+      series: [{ name: 'Availability', type: 'line', step: 'end', data: points.map(p => p.availabilityPct), areaStyle: { opacity: 0.08 } }]
+    };
+  });
 
   ngOnInit(): void {
-    const id = this.route.snapshot.paramMap.get('id');
-    if (!id) {
-      this.router.navigate(['/monitors']);
-      return;
-    }
-    this.monitorId = id;
     this.loadMonitor();
+
+    this.realtimeService.monitors$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
+      const m = this.monitor();
+      if (!m) return;
+      if (event.type === 'MONITOR_STATUS_CHANGED') {
+        const p = event.payload as MonitorStatusChangedPayload;
+        if (p.monitorId === m.id) this.monitor.set({ ...m, status: p.status, statusChangedAt: p.changedAt });
+      } else if (event.type === 'METRIC_UPDATED') {
+        const p = event.payload as MetricUpdatedPayload;
+        if (p.monitorId !== m.id) return;
+        this.monitor.set({ ...m, lastCheckedAt: p.checkedAt, lastLatencyMs: p.latencyMs, lastHttpStatus: p.httpStatus });
+        const check: CheckResult = { id: Date.now(), checkedAt: p.checkedAt, status: p.checkStatus, httpStatus: p.httpStatus,
+          latencyMs: p.latencyMs, errorType: p.errorType as CheckResult['errorType'], errorMessage: null, redirectCount: 0 };
+        this.pulse.update(list => [check, ...list].slice(0, PULSE_SIZE));
+      }
+    });
+    this.realtimeService.resync$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.loadMonitor());
   }
 
   loadMonitor(): void {
-    this.loading.set(true);
-    this.monitorService.getMonitor(this.monitorId).subscribe({
+    this.loadError.set(null);
+    this.monitorService.getMonitor(this.id()).subscribe({
       next: m => {
         this.monitor.set(m);
-        this.loading.set(false);
+        this.loadOverview();
+        this.checkService.getChecks(m.id, { page: 0, size: PULSE_SIZE }).subscribe({ next: page => this.pulse.set(page.content), error: () => undefined });
       },
-      error: () => {
-        this.toastService.error('Monitor not found');
-        this.router.navigate(['/monitors']);
+      error: (err: HttpErrorResponse) => {
+        if (err.status === 404) {
+          this.router.navigate(['/404'], { skipLocationChange: true });
+        } else {
+          this.loadError.set({ traceId: err.error?.traceId });
+        }
       }
     });
   }
 
   switchTab(tab: DetailsTab): void {
     this.activeTab.set(tab);
-    if (tab === 'history') {
-      this.loadChecks();
-    } else if (tab === 'alert-rules') {
-      this.loadAlertRules();
-    } else if (tab === 'incidents') {
-      this.loadMonitorIncidents();
-    }
+    if (tab === 'history') this.loadChecks();
+    if (tab === 'alert-rules') this.loadRules();
+    if (tab === 'incidents') this.loadIncidents();
   }
 
-  loadAlertRules(): void {
-    this.rulesLoading.set(true);
-    this.alertService.getAlertRules(this.monitorId).subscribe({
-      next: rules => {
-        this.alertRules.set(rules);
-        this.rulesLoading.set(false);
-      },
-      error: () => {
-        this.rulesLoading.set(false);
-      }
-    });
+  setRange(range: RangeKey): void {
+    this.range.set(range);
+    this.loadOverview();
   }
 
-  toggleRuleEnabled(rule: AlertRule): void {
-    const updatedEnabled = !rule.enabled;
-    this.alertService.updateAlertRule(this.monitorId, rule.id, {
-      thresholdValue: rule.thresholdValue,
-      windowMinutes: rule.windowMinutes,
-      minSamples: rule.minSamples,
-      severity: rule.severity,
-      cooldownSeconds: rule.cooldownSeconds,
-      enabled: updatedEnabled
-    }).subscribe({
-      next: updated => {
-        rule.enabled = updated.enabled;
-        this.toastService.success(`Rule "${this.formatRuleType(rule.ruleType)}" ${rule.enabled ? 'enabled' : 'disabled'}`);
-      },
-      error: () => this.toastService.error('Failed to update rule')
-    });
-  }
-
-  loadMonitorIncidents(): void {
-    this.incidentsLoading.set(true);
-    this.incidentService.listIncidents({
-      monitorId: this.monitorId,
-      size: 50
-    }).subscribe({
-      next: res => {
-        this.monitorIncidents.set(res.content);
-        this.incidentsLoading.set(false);
-      },
-      error: () => {
-        this.incidentsLoading.set(false);
-      }
-    });
-  }
-
-  formatRuleType(ruleType: string): string {
-    switch (ruleType) {
-      case 'CONSECUTIVE_FAILURES': return 'Consecutive Failures';
-      case 'HIGH_LATENCY_P95': return 'High Latency (P95)';
-      case 'HIGH_ERROR_RATE': return 'High Error Rate';
-      default: return ruleType;
-    }
-  }
-
-  formatDuration(seconds?: number | null): string {
-    if (!seconds && seconds !== 0) return 'Ongoing';
-    if (seconds < 60) return `${seconds}s`;
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    if (mins < 60) return `${mins}m ${secs}s`;
-    const hours = Math.floor(mins / 60);
-    return `${hours}h ${mins % 60}m`;
-  }
-
-  loadChecks(): void {
-    this.historyLoading.set(true);
-    this.checkService.getChecks(this.monitorId, {
-      status: this.historyStatusFilter ? this.historyStatusFilter : undefined,
-      page: this.historyPage(),
-      size: 20
-    }).subscribe({
-      next: res => {
-        this.checks.set(res.content);
-        this.totalHistoryPages.set(res.totalPages);
-        this.historyLoading.set(false);
-      },
-      error: () => {
-        this.historyLoading.set(false);
-      }
-    });
-  }
-
-  onHistoryFilterChange(): void {
+  setHistoryStatus(status: '' | CheckStatus): void {
+    this.historyStatus.set(status);
     this.historyPage.set(0);
     this.loadChecks();
   }
 
-  onPageChange(page: number): void {
+  goToHistoryPage(page: number): void {
     this.historyPage.set(page);
     this.loadChecks();
+  }
+
+  updateRule(rule: AlertRule, request: UpdateAlertRuleRequest): void {
+    this.savingRuleId.set(rule.id);
+    this.alertService.updateAlertRule(this.id(), rule.id, request).subscribe({
+      next: updated => {
+        this.savingRuleId.set(null);
+        this.rules.update(list => (list ?? []).map(r => (r.id === updated.id ? updated : r)));
+        this.toastService.success('Alert rule saved');
+      },
+      error: () => this.savingRuleId.set(null)
+    });
   }
 
   togglePause(): void {
     const m = this.monitor();
     if (!m) return;
-
-    const action$ = m.enabled
-      ? this.monitorService.pauseMonitor(m.id)
-      : this.monitorService.resumeMonitor(m.id);
-
-    action$.subscribe({
+    this.busy.set(true);
+    (m.enabled ? this.monitorService.pauseMonitor(m.id) : this.monitorService.resumeMonitor(m.id)).subscribe({
       next: updated => {
+        this.busy.set(false);
         this.monitor.set(updated);
-        this.toastService.success(`Monitor "${updated.name}" is now ${updated.enabled ? 'active' : 'paused'}`);
-      }
+        this.toastService.success(`${updated.name} ${updated.enabled ? 'resumed' : 'paused'}`);
+      },
+      error: () => this.busy.set(false)
     });
   }
 
   executeDelete(): void {
     const m = this.monitor();
     if (!m) return;
-
+    this.busy.set(true);
     this.monitorService.deleteMonitor(m.id).subscribe({
       next: () => {
-        this.toastService.success(`Monitor "${m.name}" was deleted`);
+        this.toastService.success(`${m.name} deleted`);
         this.router.navigate(['/monitors']);
+      },
+      error: () => this.busy.set(false)
+    });
+  }
+
+  statusLabel(status: string): string {
+    return ({ UP: 'Up', DOWN: 'Down', DEGRADED: 'Degraded', UNKNOWN: 'Unknown' } as Record<string, string>)[status] ?? status;
+  }
+
+  lifecycle(status: string): string {
+    return status === 'OPEN' ? 'Open' : status === 'ACKNOWLEDGED' ? 'Acknowledged' : 'Resolved';
+  }
+
+  pulseTone(check: CheckResult | null): string {
+    if (!check) return 'bg-gray-200/70 dark:bg-gray-800';
+    switch (check.status) {
+      case 'DOWN': return 'bg-red-500';
+      case 'DEGRADED': return 'bg-amber-400';
+      default: return 'bg-green-500/80 dark:bg-green-500/70';
+    }
+  }
+
+  formatDuration(seconds?: number | null): string {
+    if (seconds === null || seconds === undefined) return 'Ongoing';
+    if (seconds < 60) return `${seconds}s`;
+    const mins = Math.floor(seconds / 60);
+    if (mins < 60) return `${mins}m ${seconds % 60}s`;
+    return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+  }
+
+  private loadOverview(): void {
+    const id = this.id();
+    const range = this.range();
+    this.latency.set(null);
+    this.availability.set(null);
+    forkJoin({
+      summary: this.analyticsService.getSummary(range, id),
+      latency: this.analyticsService.getLatency(range, id),
+      availability: this.analyticsService.getAvailability(range, id)
+    }).subscribe({
+      next: r => {
+        this.summary.set(r.summary);
+        this.latency.set(r.latency);
+        this.availability.set(r.availability);
+      },
+      error: () => {
+        this.latency.set([]);
+        this.availability.set([]);
       }
+    });
+  }
+
+  private loadChecks(): void {
+    this.checks.set(null);
+    this.checkService.getChecks(this.id(), { status: this.historyStatus() || undefined, page: this.historyPage(), size: 20 }).subscribe({
+      next: res => {
+        this.checks.set(res.content);
+        this.historyTotal.set(res.totalElements);
+      },
+      error: () => this.checks.set([])
+    });
+  }
+
+  private loadRules(): void {
+    this.alertService.getAlertRules(this.id()).subscribe({ next: r => this.rules.set(r), error: () => this.rules.set([]) });
+  }
+
+  private loadIncidents(): void {
+    this.incidents.set(null);
+    this.incidentService.listIncidents({ monitorId: this.id(), size: 50 }).subscribe({
+      next: res => this.incidents.set(res.content),
+      error: () => this.incidents.set([])
     });
   }
 }

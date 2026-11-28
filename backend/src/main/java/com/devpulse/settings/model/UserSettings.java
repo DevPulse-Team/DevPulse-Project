@@ -1,5 +1,7 @@
 package com.devpulse.settings.model;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import com.devpulse.auth.model.User;
 import jakarta.persistence.*;
 import java.time.Instant;
@@ -42,7 +44,8 @@ public class UserSettings {
     @Column(name = "recommendations_enabled", nullable = false)
     private boolean recommendationsEnabled = true;
 
-    @Column(name = "recommendation_categories", nullable = false, columnDefinition = "jsonb")
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "recommendation_categories", nullable = false)
     private String recommendationCategories = "[\"SERVER_ERROR\",\"DEPENDENCY\",\"PERFORMANCE\",\"NETWORK\"]";
 
     @Column(name = "email_notifications", nullable = false)
@@ -56,19 +59,17 @@ public class UserSettings {
 
     public UserSettings() {}
 
+    // The id is derived from the user by @MapsId on persist; assigning it here would make Spring Data
+    // treat a new row as existing (merge instead of persist).
     public UserSettings(User user) {
         this.user = user;
-        this.userId = user.getId();
     }
 
     public UUID getUserId() { return userId; }
     public void setUserId(UUID userId) { this.userId = userId; }
 
     public User getUser() { return user; }
-    public void setUser(User user) {
-        this.user = user;
-        if (user != null) this.userId = user.getId();
-    }
+    public void setUser(User user) { this.user = user; }
 
     public String getTheme() { return theme; }
     public void setTheme(String theme) { this.theme = theme; }
