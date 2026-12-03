@@ -1,6 +1,6 @@
 import { Injectable, inject, signal, effect, OnDestroy } from '@angular/core';
 import { RxStomp, RxStompConfig, RxStompState } from '@stomp/rx-stomp';
-import { Observable, Subject, filter, map, share } from 'rxjs';
+import { Observable, Subject, filter, map, share, firstValueFrom  } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from './auth.service';
 import {
@@ -89,25 +89,22 @@ export class RealtimeService implements OnDestroy {
       reconnectDelay: 2000,
       beforeConnect: async () => {
         let token = this.authService.getAccessToken();
-        if (!token) {
+
+        if (!token || this.isTokenExpired(token)) {
           try {
-            const refreshed = await new Promise((resolve) => {
-              this.authService.refreshToken().subscribe({
-                next: (res) => resolve(res ? res.accessToken : null),
-                error: () => resolve(null)
-              });
-            });
-            token = (refreshed as string) || null;
+            const refreshed = await firstValueFrom(
+              this.authService.refreshToken()
+            );
+
+            token = refreshed?.accessToken ?? null;
           } catch {
             token = null;
           }
         }
 
-        if (token) {
-          rxStomp.stompClient.connectHeaders = {
-            Authorization: `Bearer ${token}`
-          };
-        }
+        rxStomp.stompClient.connectHeaders = token
+          ? { Authorization: `Bearer ${token}` }
+          : {};
       }
     };
 
@@ -200,7 +197,36 @@ export class RealtimeService implements OnDestroy {
       // Ignore malformed payloads safely
     }
   }
+  private isTokenExpired(token: string): boolean {
+    try {
+      const payloadPart = token.split('.')[1];
 
+      if (!payloadPart) {
+        return true;
+      }
+
+      // JWT payloads use Base64URL encoding.
+      const base64 = payloadPart
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+
+      const padded = base64.padEnd(
+        Math.ceil(base64.length / 4) * 4,
+        '='
+      );
+
+      const payload = JSON.parse(atob(padded)) as {
+        exp?: number;
+      };
+
+      // Refresh 30 seconds before expiration.
+      return typeof payload.exp !== 'number' ||
+        payload.exp * 1000 <= Date.now() + 30_000;
+
+    } catch {
+      return true;
+    }
+  }
   ngOnDestroy(): void {
     this.disconnect();
   }

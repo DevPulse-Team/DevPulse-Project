@@ -1,5 +1,5 @@
 package com.devpulse.alert.service;
-
+import org.springframework.transaction.annotation.Propagation;
 import com.devpulse.alert.model.Alert;
 import com.devpulse.alert.model.AlertRule;
 import com.devpulse.alert.model.AlertRuleType;
@@ -94,7 +94,7 @@ public class AlertEvaluator {
     }
 
     @EventListener
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onCheckBatchPersisted(CheckBatchPersistedEvent event) {
         if (event.outcomes() == null || event.outcomes().isEmpty()) {
             return;
@@ -314,25 +314,28 @@ public class AlertEvaluator {
             }
         }
 
-        // Create new Alert
-        Alert alert = new Alert(
-                monitor,
-                rule,
-                rule.getRuleType(),
-                rule.getSeverity(),
-                title,
-                message,
-                metricValue,
-                thresholdValue,
-                outcome.checkedAt()
-        );
+        // Create and persist the alert BEFORE creating notifications
+Alert alert = new Alert(
+        monitor,
+        rule,
+        rule.getRuleType(),
+        rule.getSeverity(),
+        title,
+        message,
+        metricValue,
+        thresholdValue,
+        outcome.checkedAt()
+);
 
-        // Attach to open incident or create one
-        Incident incident = getOrCreateIncident(monitor, rule, alert, outcome);
-        alert.setIncident(incident);
+// Persist immediately so Notification can safely reference this Alert
+Alert savedAlert = alertRepository.saveAndFlush(alert);
 
-        Alert savedAlert = alertRepository.save(alert);
+// Attach to open incident or create one
+Incident incident = getOrCreateIncident(monitor, rule, savedAlert, outcome);
+savedAlert.setIncident(incident);
 
+// Persist the incident association
+savedAlert = alertRepository.save(savedAlert);
         realtimePublisher.publishAlertEvent(
                 monitor.getOwner().getId(),
                 RealtimeEvent.of(RealtimeEventType.ALERT_CREATED, new AlertCreatedPayload(

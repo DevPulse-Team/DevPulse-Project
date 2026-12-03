@@ -1,7 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { Observable, tap, catchError, of, map } from 'rxjs';
+import { Observable, tap, catchError, of, map,finalize, shareReplay } from 'rxjs';
 import { User, UserRole } from '../models/user.model';
 import { AuthResponse, LoginRequest, AcceptInvitationRequest, InvitationInfo } from '../models/auth.model';
 
@@ -14,6 +14,7 @@ export class AuthService {
 
   // In-memory access token only! Never persisted to localStorage or sessionStorage.
   private accessTokenSignal = signal<string | null>(null);
+  private refreshRequest$: Observable<AuthResponse | null> | null = null;
   readonly currentUser = signal<User | null>(null);
 
   readonly isAuthenticated = computed(() => !!this.accessTokenSignal() && !!this.currentUser());
@@ -37,7 +38,8 @@ export class AuthService {
   }
 
   refreshToken(): Observable<AuthResponse | null> {
-    return this.http.post<AuthResponse>('/api/v1/auth/refresh', {}).pipe(
+  if (!this.refreshRequest$) {
+    this.refreshRequest$ = this.http.post<AuthResponse>('/api/v1/auth/refresh', {}).pipe(
       tap(res => {
         this.accessTokenSignal.set(res.accessToken);
         this.currentUser.set(res.user);
@@ -45,9 +47,16 @@ export class AuthService {
       catchError(() => {
         this.clearSession();
         return of(null);
-      })
+      }),
+      finalize(() => {
+        this.refreshRequest$ = null;
+      }),
+      shareReplay({ bufferSize: 1, refCount: false })
     );
   }
+
+  return this.refreshRequest$;
+}
 
   logout(): Observable<void> {
     return this.http.post<void>('/api/v1/auth/logout', {}).pipe(
