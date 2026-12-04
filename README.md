@@ -1,74 +1,167 @@
 # DevPulse
 
-DevPulse watches your HTTP/HTTPS endpoints from outside your network. It records availability, latency percentiles (P50/P95/P99) and error rate, raises deduplicated alerts, opens incidents with a timeline and suggested next steps, notifies you in the app and by email, and pushes live updates over WebSocket/STOMP.
+**DevPulse** is a full-stack automated API and web application monitoring platform with real-time telemetry, rule-based alerting, incident lifecycle tracking, and actionable troubleshooting recommendations.
 
-- **Backend:** Java 21, Spring Boot 3.5, Spring Security (JWT + rotating refresh cookie), Spring Data JPA, PostgreSQL 16, Flyway, Apache HttpClient 5, STOMP, Micrometer, Springdoc OpenAPI.
-- **Frontend:** Angular 21 (standalone, Signals, OnPush), Tailwind CSS v4, Apache ECharts (tree-shaken), `@stomp/rx-stomp`, Vitest.
-- **Infrastructure:** Docker Compose (PostgreSQL, backend, nginx), Mailpit for development email, GitHub Actions, Dependabot.
+It periodically probes HTTP/HTTPS endpoints from outside your network, computes availability and latency percentiles (P50, P95, P99), opens alerts and incidents when thresholds are breached, and streams live updates to the browser over WebSockets (STOMP).
 
-Design decisions are recorded in [docs/DECISIONS.md](docs/DECISIONS.md); current status and known gaps in [docs/PROGRESS.md](docs/PROGRESS.md).
+---
 
-## Run with Docker Compose
+## Key Features
 
-```bash
-cp .env.example .env        # then replace every "change-me" value
-docker compose up -d --build
+* **Scheduled HTTP/HTTPS Monitoring:** Configurable check intervals (down to 10s), timeouts, HTTP methods (`GET` / `HEAD`), expected status code ranges (e.g., `200-299,304`), redirect following, and response body keyword assertions.
+* **State Machine & Telemetry:** Tracks endpoint health across `UP`, `DEGRADED` (latency threshold exceeded), `DOWN` (consecutive failure threshold reached), and `UNKNOWN` states, with a 60-check visual pulse strip and historical logs.
+* **Analytics & Latency Percentiles:** Real-time and historical charts (1h, 24h, 7d, 30d) powered by Apache ECharts, displaying uptime percentage, error rates, slowest endpoints, and P50/P95/P99 response time distributions, backed by hourly metric aggregation and automated retention jobs.
+* **Rule-Based Alerting Engine:** Every monitor is provisioned with three configurable rules (`CONSECUTIVE_FAILURES`, `HIGH_LATENCY_P95`, `HIGH_ERROR_RATE`) featuring deduplication, cooldown windows, severity levels (`WARNING` / `CRITICAL`), and automatic recovery resolution.
+* **Incident Management & Guided Troubleshooting:** Groups related alerts into a single incident with a full audit timeline (`CREATED`, `ALERT_ATTACHED`, `ACKNOWLEDGED`, `RESOLVED`, `RECOMMENDATION_ATTACHED`), similar past incidents lookup, and cause-matched remediation steps (`HTTP_500`, `HTTP_503`, `TIMEOUT`, `HIGH_LATENCY`, `CONNECTION_ERROR`, `HIGH_ERROR_RATE`).
+* **Real-Time Live Updates (WebSocket / STOMP):** Instant UI updates, live navigation badges, and toast notifications over private user queues (`/user/queue/monitors`, `/alerts`, `/incidents`, `/notifications`) with automatic JWT renewal and REST resynchronization on reconnect.
+* **Notifications (In-App & Email):** Unread badge counter, daily grouped notification center, and asynchronous SMTP email delivery (Mailpit-ready in development) with query-string secret masking.
+* **Security & Multi-Tenant Isolation:**
+  * **SSRF Protection:** Blocks private, loopback, link-local, cloud metadata (`169.254.169.254`), non-canonical IP encodings (hex/decimal/IPv6-mapped), and unauthorized ports on both initial URLs and every redirect hop.
+  * **Authentication & RBAC:** In-memory JWT access tokens (15-minute TTL) paired with `HttpOnly` rotating refresh token cookies (with reuse-detection family revocation), invite-only user registration, account lockout protection, and strict `USER` / `ADMIN` isolation.
+  * **RFC 9457 Problem Details:** Standardized API error responses with request correlation (`X-Request-Id` / `traceId`).
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Backend** | Java 21, Spring Boot 3.5.3, Spring Security, Spring Data JPA, Spring WebSocket (STOMP), Flyway, Micrometer / Actuator, OpenAPI (Swagger UI) |
+| **Database** | PostgreSQL 16 (with Flyway schema migrations `V1`–`V7`) |
+| **Frontend** | Angular (Standalone Components, Signals, Reactive Forms, OnPush), Tailwind CSS, RxJS, `@stomp/rx-stomp`, Apache ECharts |
+| **Testing & QA** | JUnit 5, Mockito, ArchUnit (backend architecture rules), Vitest (frontend unit & interceptor tests) |
+| **DevOps & Local Mail** | Docker, Docker Compose, Nginx, Mailpit |
+
+---
+
+## Architecture Overview
+
+```text
+┌───────────────────┐     HTTP / WebSocket (STOMP)     ┌──────────────────────────────┐
+│  Angular Frontend │ ◄──────────────────────────────► │     Spring Boot Backend      │
+│  (Signals/ECharts)│                                  │                              │
+└───────────────────┘                                  │  ┌────────────────────────┐  │
+                                                       │  │     CheckScheduler     │  │
+                                                       │  └───────────┬────────────┘  │
+                                                       │              ▼               │
+┌───────────────────┐          SMTP (Async)            │  ┌────────────────────────┐  │
+│  Mailpit / SMTP   │ ◄────────────────────────────────┼──┤   HttpCheckExecutor    │  │
+└───────────────────┘                                  │  │   (SSRF-Validated)     │  │
+                                                       │  └───────────┬────────────┘  │
+                                                       │              ▼               │
+┌───────────────────┐         Spring Data JPA          │  ┌────────────────────────┐  │
+│   PostgreSQL 16   │ ◄────────────────────────────────┼──┤ CheckResultBatchWriter │  │
+└───────────────────┘                                  │  └───────────┬────────────┘  │
+                                                       │              │ (afterCommit) │
+                                                       │              ▼               │
+                                                       │  ┌────────────────────────┐  │
+                                                       │  │     AlertEvaluator     │  │
+                                                       │  │ & RealtimePublisher    │  │
+                                                       │  └────────────────────────┘  │
+                                                       └──────────────────────────────┘
 ```
 
-| What | Where |
-|---|---|
-| App | http://localhost |
-| API through nginx | http://localhost/api/v1 |
-| Swagger UI (dev profile) | http://localhost:8080/swagger-ui.html |
-| Mailpit (dev) | http://localhost:8025 |
+---
 
-Sign in with `DEVPULSE_ADMIN_EMAIL` / `DEVPULSE_ADMIN_PASSWORD` from your `.env`. The administrator is created only when the database has no users; everyone else joins by invitation (Settings → Users and roles).
+## Getting Started
 
-`docker compose up` also applies `docker-compose.override.yml` (development: dev profile, PostgreSQL on 127.0.0.1:5432, backend on 127.0.0.1:8080, Mailpit). For a production-shaped stack where only nginx is published:
+### Prerequisites
 
-```bash
-docker compose -f docker-compose.yml up -d --build
+* **Option A (Docker):** Docker & Docker Compose
+* **Option B (Local Development):** Java 21, Maven 3.9+, Node.js 20+, and PostgreSQL 16
+
+---
+
+### Option A: Run with Docker Compose
+
+1. **Create an `.env` file** in the project root:
+   ```env
+   POSTGRES_DB=devpulse
+   POSTGRES_USER=devpulse
+   POSTGRES_PASSWORD=devpulse_secure_password_dev
+   DEVPULSE_JWT_SECRET=change-me-to-a-32-byte-minimum-secret-key-1234
+   DEVPULSE_ADMIN_EMAIL=admin@devpulse.test
+   DEVPULSE_ADMIN_PASSWORD=AdminPassword123!
+   DEVPULSE_ALLOW_PRIVATE_TARGETS=false
+   ```
+
+2. **Start the full stack** (PostgreSQL, Backend, Frontend, and Mailpit):
+   ```bash
+   docker compose up -d --build
+   ```
+
+3. **Access the services:**
+   * **Web Application:** `http://localhost`
+   * **Backend API & Swagger UI:** `http://localhost:8080/swagger-ui.html`
+   * **Mailpit (Email testing UI):** `http://localhost:8025`
+
+---
+
+### Option B: Run Locally (Without Docker)
+
+1. **Database Setup:**
+   Ensure PostgreSQL 16 is running on `localhost:5432` with a database named `devpulse` and user/password `devpulse` / `devpulse_secure_password_dev` (or configure `SPRING_DATASOURCE_*` environment variables). Flyway will automatically apply migrations `V1` through `V7` on startup.
+
+2. **Start the Backend:**
+   ```bash
+   cd backend
+   DEVPULSE_ADMIN_EMAIL=admin@devpulse.test DEVPULSE_ADMIN_PASSWORD=AdminPassword123! mvn spring-boot:run "-Dspring-boot.run.profiles=dev"
+   ```
+   The API starts on `http://localhost:8080` (Actuator health/metrics on `http://localhost:8081`).
+
+3. **Start the Frontend:**
+   ```bash
+   cd frontend
+   npm install
+   npm start
+   ```
+   Open `http://localhost:4200` and sign in with your configured `DEVPULSE_ADMIN_EMAIL` and `DEVPULSE_ADMIN_PASSWORD`.
+
+---
+
+## Project Structure
+
+```text
+DevPulse/
+├── backend/
+│   ├── src/main/java/com/devpulse/
+│   │   ├── alert/           # Alert rules, AlertEvaluator engine, alert lifecycle
+│   │   ├── analytics/       # Uptime, error-rate, and P50/P95/P99 percentile series
+│   │   ├── auth/            # JWT security, refresh token rotation, invitations
+│   │   ├── check/           # CheckScheduler, HttpCheckExecutor, CheckResultBatchWriter
+│   │   ├── common/          # RFC 9457 ProblemDetails, traceId filter, secret/URL maskers
+│   │   ├── config/          # Security, CORS, Async, Scheduling, OpenAPI configs
+│   │   ├── incident/        # Incident grouping, timeline events, recommendations
+│   │   ├── metric/          # HourlyAggregationJob & RetentionJob
+│   │   ├── monitor/         # Monitor CRUD, state machine, SSRF UrlValidator & IpAddressPolicy
+│   │   ├── notification/    # In-app notifications & async EmailSender
+│   │   ├── realtime/        # WebSocket/STOMP config, interceptor, session expiry reaper
+│   │   ├── recommendation/  # Troubleshooting knowledge base
+│   │   ├── settings/        # User preferences & system-wide limits
+│   │   └── user/            # User management & RBAC
+│   └── src/main/resources/
+│       └── db/migration/    # Flyway SQL migrations (V1 to V7)
+├── frontend/
+│   └── src/app/
+│       ├── core/            # Guards, single-flight auth/error interceptors, models, services
+│       ├── features/        # Dashboard, Monitors, Analytics, Alerts, Incidents, Notifications, Settings
+│       ├── layout/          # Main layout, translucent navbar, responsive sidebar
+│       └── shared/          # ECharts wrapper, badges, modals, pagination, formatters
+├── docker-compose.yml
+└── docker-compose.override.yml
 ```
 
-The prod profile refuses to start without `DEVPULSE_JWT_SECRET` (32+ bytes), without bootstrap credentials on an empty database, or with private SSRF targets enabled. Actuator health and Prometheus metrics are on the management port 8081, which is never published.
+---
 
-## Local development
+## Running Tests
 
-Requirements: JDK 21, Maven 3.9+, PostgreSQL 16, Node.js 22+.
-
-Create the database once:
-
-```sql
--- The dev and test profiles default to this local-only password; override with SPRING_DATASOURCE_PASSWORD.
-CREATE ROLE devpulse LOGIN PASSWORD 'devpulse_secure_password_dev';
-CREATE DATABASE devpulse OWNER devpulse;
-CREATE DATABASE devpulse_test OWNER devpulse;  -- used by the test suite
-```
-
-Backend (reads the same variables as Compose; in a POSIX shell `set -a; . ../.env; set +a` loads them):
-
-```bash
-cd backend
-mvn -B verify                                       # 104 tests
-mvn spring-boot:run -Dspring-boot.run.profiles=dev  # http://localhost:8080
-```
-
-In the dev profile, a missing `DEVPULSE_JWT_SECRET` falls back to a random key that changes on every restart, and missing admin variables skip the bootstrap with a warning. Set `DEVPULSE_ALLOW_PRIVATE_TARGETS=true` to monitor services on your own network.
-
-Frontend:
-
-```bash
-cd frontend
-npm ci
-npm start                       # http://localhost:4200, proxies /api and /ws to :8080
-npx ng test --watch=false       # 28 tests
-npm run build                   # production build in dist/frontend/browser
-```
-
-## Continuous integration
-
-`.github/workflows/ci.yml` runs three jobs:
-
-1. **backend:** `mvn -B verify` against a PostgreSQL service container.
-2. **frontend:** `npm ci`, unit tests, production build, and a report-only `npm audit`.
-3. **docker:** builds the production-shaped stack, waits for every healthcheck (`--wait`), then checks through nginx that the app loads, the API answers 401 without a token, and the CSP header is present.
+* **Backend (Unit & Architecture Tests):**
+  ```bash
+  cd backend
+  mvn test
+  ```
+* **Frontend (Vitest Suite):**
+  ```bash
+  cd frontend
+  npm test
+  ```
