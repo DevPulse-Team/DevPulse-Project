@@ -63,6 +63,27 @@ It periodically probes HTTP/HTTPS endpoints from outside your network, computes 
 
 ---
 
+---
+
+---
+
+## Demo
+
+Watch the complete walkthrough of DevPulse in action (dashboard telemetry, HTTP/HTTPS health checks, SSRF protection, alerting rules, incident management, and user invitations):
+
+[![Watch Demo on YouTube](https://img.shields.io/badge/YouTube-Watch_Demo-red?style=for-the-badge&logo=youtube)](https://www.youtube.com/watch?v=UciBkdaPtxI&t=10s)
+
+---
+
+
+
+## Getting Started
+
+### Prerequisites
+
+* **Option A (Docker):** Docker & Docker Compose
+* **Option B (Local Development):** Java 21, Maven 3.9+, Node.js 20+, and PostgreSQL 16
+
 ## Getting Started
 
 ### Prerequisites
